@@ -1,11 +1,16 @@
 /* ============================================================
    engine.js — 本地规则分析引擎
-   输出结构对齐 job-fit@1.3.0 契约：
+   输出结构对齐 job-fit@1.4.0 契约：
    技术 30 / 经验 25 / 协作 15 / 方向 30，硬性条件不参与加权。
    双评分口径：
    - overallScore：全部启用维度加权（按已知权重归一化）；任一硬性条件 fail 时以 44 分为上限（只降不升）。
    - unconstrainedScore：同一套全维度加权分，但不施加硬性门槛封顶，因此不受硬性条件失败影响；
      无可用维度时为 null。
+   匹配区间（1.4.0 新增）：分数不再是单点，scoreRange 给出 [low, high]；
+   confidence 是「证据支撑度」（权重覆盖 + 规则命中 + 字段完整度），
+   证据越少区间越宽，并标明「规则匹配提示 ≠ 录用概率」。
+   同义词 / 等级（1.4.0 新增）：EQUIV 归并中英写法与行业缩写，LEVELS 比较技能层级；
+   英文词按词边界匹配，Java 与 JavaScript 严格区分。
    双视角：同一份证据、同一套分数，按使用者的身份（求职者 / 面试官）产出不同的建议段落。
    视角只影响措辞与建议组织，绝不参与打分。
    所有计算在浏览器内存中完成。
@@ -135,6 +140,8 @@ window.OfferFitEngine = (function () {
     { n: '精益生产', a: ['精益生产', '6s', '六西格玛', 'ie 改善'], cat: '供应链' },
     { n: '质量管理', a: ['质量管理', 'qc', 'qa', 'iso9001'], cat: '供应链' },
     { n: 'ERP 系统', a: ['erp', 'sap', '用友', '金蝶', 'mes'], cat: '供应链' },
+    { n: '仓储管理', a: ['仓储管理', '仓库管理', 'wms'], cat: '供应链', core: false },
+    { n: '物流管理', a: ['物流管理', '运输管理', '配送管理', 'tms'], cat: '供应链', core: false },
     { n: '财务管理', a: ['财务报表', '预算管理', '成本分析', '总账'], cat: '职能' },
     { n: '人力资源', a: ['人力资源', '招聘', '薪酬绩效', '培训体系'], cat: '职能', core: false },
     { n: '法务合规', a: ['法务', '合规', '合同审核'], cat: '职能', core: false },
@@ -148,6 +155,108 @@ window.OfferFitEngine = (function () {
     { n: '学习能力', a: ['学习能力', '快速学习', '自学'], cat: '协作' },
     { n: '结果导向', a: ['结果导向', '目标导向', '拿结果'], cat: '协作' }
   ];
+
+  /* ---------------- 同义词 / 技能等价词表 ----------------
+     解决的问题：同一个能力被写成不同样子（中英混写、行业缩写、别称），
+     规则匹配会把它当成两项不同的要求，命中率被无端低估。
+     三条约束：
+     1) 只归并「同一能力的不同写法」，不做上下位包含 ——
+        「数据分析」不等于「数据仓库」，写了数仓不能算会分析；
+     2) 纯英文词一律按词边界匹配：Java 不会命中 JavaScript，
+        SQL 不会命中 MySQL —— 这条在 indexOfTerm 里实现，不靠词表自觉；
+     3) 真有歧义的缩写（PM / QA）不写进词表，交给 AMBIG 按上下文判定，
+        判不出上下文就不计分：宁可不给分，也不乱给分。
+  */
+  var EQUIV = {
+    // 语言 / 框架：中英混写与版本别名
+    'JavaScript': ['js', 'es6', 'es2015', 'ecmascript', 'java script'],
+    'TypeScript': ['ts'],
+    'Java': ['java se', 'javaee', 'java ee', 'jdk'],
+    'Python': ['py'],
+    'C#': ['.net core', 'dotnet'],
+    'SQL': ['t-sql', 'pl/sql'],
+    'Vue': ['vue.js', 'vuejs', 'vue3', 'vue2'],
+    'React': ['react.js', 'reactjs'],
+    'Node.js': ['node js'],
+    'Spring Boot': ['springcloud', 'spring cloud'],
+    'HTML/CSS': ['h5', 'html5', 'css3'],
+    '小程序': ['微信小程序', 'wechat miniprogram'],
+    '数据可视化': ['可视化', 'bi 可视化', '看板搭建'],
+    '性能优化': ['构建优化', '加载优化', '首屏优化', '打包优化'],
+
+    // 分析 / 数据
+    '数据分析': ['data analytics', 'data analysis', '业务分析', '经营分析', '数据洞察'],
+    '指标体系': ['kpi', 'okr', '指标拆解', '指标体系建设'],
+    'A/B 测试': ['ab test', 'a/b experiment', '对照实验', 'ab实验'],
+    '用户增长': ['growth', '增长策略', '拉新留存'],
+    '数据仓库': ['data warehouse', '数仓建模', 'dw'],
+    'ETL': ['elt', '数据集成', '数据同步'],
+    'BI 工具': ['bi', '商业智能', '报表开发', 'bi报表'],
+    '机器学习': ['ml', 'machine learning'],
+    '深度学习': ['dl', 'deep learning'],
+    '大模型': ['aigc', 'genai', '生成式 ai', 'ai 应用'],
+    '埋点': ['事件埋点', '数据采集'],
+
+    // 产品 / 项目
+    '需求分析': ['business analysis', '需求梳理', '需求拆解'],
+    'PRD': ['产品需求文档', '需求规格'],
+    '原型设计': ['高保真原型', '交互设计'],
+    '项目管理': ['project management', 'pmp', '项目管控', '项目统筹', '项目推进'],
+    '敏捷开发': ['agile', 'scrum master', '迭代管理'],
+    '竞品分析': ['market research', '竞对分析'],
+
+    // 供应链 / 制造（行业缩写密集区）
+    '生产计划': ['production planning', 's&op', '产销协同', '需求计划'],
+    '物料计划': ['material planning', 'mrp ii', '物料需求计划'],
+    '库存管理': ['inventory management', '库存周转率', '周转天数', '安全库存'],
+    '采购管理': ['procurement', 'sourcing', '供应商开发'],
+    '成本控制': ['cost control', '降本增效', 'cost down'],
+    '精益生产': ['lean', 'lean manufacturing', 'tps', 'ie改善'],
+    '质量管理': ['quality management', 'spc', '8d', 'fmea', '质量体系'],
+    'ERP 系统': ['erp系统', 'sap mm', 'sap pp', 'oracle erp', '用友u8', '金蝶云'],
+    '财务管理': ['finance', 'fp&a', '财务分析'],
+    '人力资源': ['hr', 'hrbp', '招聘管理'],
+
+    // 软技能
+    '跨部门协作': ['cross-functional', '跨职能', '协同推进'],
+    '沟通表达': ['communication', '沟通协调', '表达能力'],
+    '团队管理': ['team management', '团队建设', '人员管理'],
+    '推动落地': ['执行力', '落地能力', 'owner 意识'],
+    '抗压能力': ['stress resistance', '抗压性强'],
+    '学习能力': ['self-learning', '快速上手'],
+    '结果导向': ['result-oriented', '目标达成']
+  };
+
+  // 把等价写法并进技能词表：后续「JD 提取 / 简历证据」都自动覆盖到
+  SKILLS.forEach(function (s) {
+    var ex = EQUIV[s.n];
+    if (!ex) return;
+    for (var i = 0; i < ex.length; i++) {
+      if (s.a.indexOf(ex[i]) === -1) s.a.push(ex[i]);
+    }
+  });
+
+  /* 歧义缩写：同一串字母指向不同能力，必须看上下文；判不出来就不计分。
+     这也是「PM」不被当成「项目管理」默认命中的原因。 */
+  var AMBIG = [
+    {
+      term: 'pm',
+      map: [
+        { skill: '项目管理', ctx: ['项目', '交付', '排期', '里程碑', '进度', '预算', '协同', '上线'] },
+        { skill: '需求分析', ctx: ['需求', 'prd', '产品', '用户', '原型', '版本'] }
+      ]
+    }
+  ];
+
+  /* 技能层级：只比较「简历与 JD 都明确写出程度」的情况，没写就不比较，
+     避免把「没写等级」误判成「等级不够」。 */
+  var LEVELS = [
+    { v: 4, name: '精通', words: ['精通', '专家级', '深度掌握', 'expert', 'master', 'advanced'] },
+    { v: 3, name: '熟练', words: ['熟练', 'proficient', 'strong'] },
+    { v: 2, name: '熟悉', words: ['熟悉', '掌握', '会用', 'familiar', 'solid'] },
+    { v: 1, name: '了解', words: ['了解', '接触过', '有概念', '入门', 'basic', 'beginner'] }
+  ];
+  var LEVEL_NAME = { 1: '了解', 2: '熟悉', 3: '熟练', 4: '精通' };
 
   var SOFT_KEYS = ['跨部门协作', '沟通表达', '团队管理', '推动落地', '抗压能力', '学习能力', '结果导向'];
 
@@ -178,6 +287,8 @@ window.OfferFitEngine = (function () {
       var before = idx === 0 ? '' : hayLower.charAt(idx - 1);
       var after = hayLower.charAt(idx + t.length) || '';
       var okB = !/[a-z0-9]/.test(before);
+      // 短缩写不能吃进「Node.js / Next.js」这类带点号的技术名：js ≠ Node.js
+      if (t.length <= 3 && before === '.') okB = false;
       var okA = !/[a-z0-9]/.test(after);
       if (okB && okA) return idx;
       start = idx + t.length;
@@ -196,12 +307,12 @@ window.OfferFitEngine = (function () {
       while ((idx = indexOfTerm(lowerRaw, aliases[a], from)) !== -1 && guard < 12) {
         guard++;
         var s = sentenceAt(raw, idx);
-        if (!first) first = { sentence: s };
-        if (hasCtx(s)) return { sentence: s, strong: true };
+        if (!first) first = { sentence: s, at: idx };
+        if (hasCtx(s)) return { sentence: s, strong: true, at: idx };
         from = idx + Math.max(1, aliases[a].length);
       }
     }
-    return first ? { sentence: first.sentence, strong: false } : null;
+    return first ? { sentence: first.sentence, strong: false, at: first.at } : null;
   }
 
   function splitList(s) {
@@ -241,6 +352,58 @@ window.OfferFitEngine = (function () {
     return raw.slice(s + 1, e === -1 ? raw.length : e);
   }
 
+  /* ---------------- 技能层级：只读「写出来的程度」 ---------------- */
+  // 取同一句话里离技能词最近的程度词；技能清单行（「精通 Vue、React…」）
+  // 整行共用开头那一个程度词，这是简历里最常见的写法。
+  function levelNear(text, idx) {
+    if (idx < 0) return 0;
+    // 窗口不跨行：下一行的「精通 SQL」不能被算成上一行技能的等级
+    var ls = text.lastIndexOf('\n', idx);
+    var le = text.indexOf('\n', idx);
+    if (le < 0) le = text.length;
+    var s = Math.max(ls + 1, idx - 32), e = Math.min(le, idx + 32);
+    var win = lower(text.slice(s, e));
+    var best = 0, bestDist = 1e9;
+    LEVELS.forEach(function (L) {
+      L.words.forEach(function (w) {
+        var p = win.indexOf(lower(w));
+        if (p < 0) return;
+        var dist = Math.abs((s + p + w.length) - idx);
+        if (dist < bestDist || (dist === bestDist && L.v > best)) { bestDist = dist; best = L.v; }
+      });
+    });
+    if (best) return best;
+    var line = lineAt(text, idx);
+    if (!isListLike(line)) return 0;
+    var lv = 0;
+    var ll = lower(line);
+    LEVELS.forEach(function (L) {
+      L.words.forEach(function (w) { if (ll.indexOf(lower(w)) !== -1 && L.v > lv) lv = L.v; });
+    });
+    return lv;
+  }
+
+  /* ---------------- 歧义缩写：按句子上下文消解 ---------------- */
+  function ambigHits(raw, lowerRaw) {
+    var out = [];
+    AMBIG.forEach(function (a) {
+      var from = 0, idx, guard = 0;
+      while ((idx = indexOfTerm(lowerRaw, a.term, from)) !== -1 && guard < 6) {
+        guard++;
+        var sent = lower(sentenceAt(raw, idx));
+        for (var i = 0; i < a.map.length; i++) {
+          var hitCtx = a.map[i].ctx.some(function (c) { return sent.indexOf(lower(c)) !== -1; });
+          if (hitCtx) {
+            out.push({ skill: a.map[i].skill, term: a.term, sentence: sentenceAt(raw, idx), at: idx });
+            break;
+          }
+        }
+        from = idx + a.term.length;
+      }
+    });
+    return out;
+  }
+
   /* ---------------- 词典匹配 ---------------- */
   function dictEntriesFor(name) {
     var ln = lower(name).replace(/\s+/g, '');
@@ -256,6 +419,14 @@ window.OfferFitEngine = (function () {
       if (ln.indexOf(lower(SKILLS[k].n).replace(/\s+/g, '')) !== -1 && ln.length <= SKILLS[k].n.length + 6) return SKILLS[k];
     }
     return null;
+  }
+
+  // 用户手写的技能名 → 词典规范名（认不出来就原样保留，仍然参与比较）
+  function canonicalSkill(name) {
+    var t = String(name == null ? '' : name).trim();
+    if (!t) return '';
+    var e = dictEntriesFor(t);
+    return e ? e.n : t;
   }
 
   function aliasesOf(name, entry) {
@@ -415,8 +586,23 @@ window.OfferFitEngine = (function () {
     return best;
   }
 
-  /* ---------------- 技能矩阵 ---------------- */
-  function buildSkills(job, resumeRaw) {
+  /* ---------------- 技能矩阵 ----------------
+     ov（可选）：用户在「简历解析结果」里手动改过的内容
+       ov.skills     用户确认具备（简历原文没写清楚的）
+       ov.skillsOff  用户确认不具备（按缺失处理）
+     手动修正只覆盖判定结果，不改简历原文，也不编造证据。 */
+  function buildSkills(job, resumeRaw, ov) {
+    ov = ov || {};
+    var addSet = {}, offSet = {};
+    (ov.skills || []).forEach(function (n) {
+      var k = canonicalSkill(n);
+      if (k) addSet[lower(k).replace(/\s+/g, '')] = 1;
+    });
+    (ov.skillsOff || []).forEach(function (n) {
+      var k = canonicalSkill(n);
+      if (k) offSet[lower(k).replace(/\s+/g, '')] = 1;
+    });
+
     var jdRaw = String(job.description || '');
     var jdLower = lower(jdRaw);
     var resumeLower = lower(resumeRaw);
@@ -440,22 +626,94 @@ window.OfferFitEngine = (function () {
       if (hit < 0) hit = indexOfTerm(jdLower, s.n);
       if (hit >= 0) jdHits.push({ s: s, at: hit });
     });
+    // 歧义缩写按上下文补一次（PM → 项目管理 / 需求分析）
+    ambigHits(jdRaw, jdLower).forEach(function (a) {
+      var entry = dictEntriesFor(a.skill);
+      if (!entry) return;
+      if (!jdHits.some(function (h) { return h.s.n === entry.n; })) jdHits.push({ s: entry, at: a.at });
+    });
     jdHits.sort(function (a, b) { return a.at - b.at; });
     jdHits.slice(0, 18).forEach(function (h) { push(h.s.n, 'JD 提取', h.s); });
 
-    var items = picked.slice(0, 22).map(function (p) {
+    var ambResume = ambigHits(resumeRaw, resumeLower);
+
+    var items = picked.slice(0, 24).map(function (p) {
+      var key = lower(p.name).replace(/\s+/g, '');
       var aliases = aliasesOf(p.name, p.entry);
+
+      // JD 侧层级：只看 JD 原文里该技能附近写的程度词
+      var jdAt = -1;
+      for (var i = 0; i < aliases.length && jdAt < 0; i++) jdAt = indexOfTerm(jdLower, aliases[i]);
+      var jdLevel = jdAt >= 0 ? levelNear(jdRaw, jdAt) : 0;
+
       var hit = bestEvidence(resumeRaw, resumeLower, aliases);
+      var fromAmbig = '';
       if (!hit) {
-        return { name: p.name, status: 'missing', evidence: '', note: '简历中未检索到该技能关键词', source: p.source };
+        for (var j = 0; j < ambResume.length; j++) {
+          if (ambResume[j].skill !== p.name) continue;
+          hit = { sentence: ambResume[j].sentence, strong: hasCtx(ambResume[j].sentence), at: ambResume[j].at };
+          fromAmbig = ambResume[j].term.toUpperCase();
+          break;
+        }
       }
-      return {
+
+      var row = {
         name: p.name,
-        status: hit.strong ? 'matched' : 'partial',
-        evidence: clip(hit.sentence, 96),
-        note: hit.strong ? '有使用场景描述' : '仅出现关键词，缺少实践上下文',
-        source: p.source
+        status: 'missing',
+        evidence: '',
+        note: '简历中未检索到该技能关键词',
+        source: p.source,
+        jdLevel: jdLevel,
+        resLevel: 0,
+        level: ''
       };
+
+      if (hit) {
+        row.resLevel = levelNear(resumeRaw, hit.at);
+        row.status = hit.strong ? 'matched' : 'partial';
+        row.evidence = clip(hit.sentence, 96);
+        row.note = hit.strong ? '有使用场景描述' : '仅出现关键词，缺少实践上下文';
+        if (fromAmbig) row.note += '（简历写的是缩写 ' + fromAmbig + '，已按上下文对齐）';
+        if (jdLevel && row.resLevel) {
+          var gap = jdLevel - row.resLevel;
+          if (gap >= 2) {
+            row.status = 'partial';
+            row.level = LEVEL_NAME[row.resLevel] + ' / 要求' + LEVEL_NAME[jdLevel];
+            row.note += '；层级差 ' + gap + ' 级：JD 要求' + LEVEL_NAME[jdLevel] + '，简历体现为' + LEVEL_NAME[row.resLevel];
+          } else if (gap === 1) {
+            row.level = LEVEL_NAME[row.resLevel] + ' / 要求' + LEVEL_NAME[jdLevel];
+            row.note += '；层级略低：JD 要求' + LEVEL_NAME[jdLevel] + '，简历为' + LEVEL_NAME[row.resLevel] + '，可在面试中补齐';
+          } else {
+            row.level = LEVEL_NAME[row.resLevel] + (jdLevel ? ' / 要求' + LEVEL_NAME[jdLevel] : '');
+            row.note += '；层级达标（' + LEVEL_NAME[row.resLevel] + '）';
+          }
+        } else if (row.resLevel) {
+          row.level = LEVEL_NAME[row.resLevel];
+        } else if (jdLevel) {
+          row.level = '要求' + LEVEL_NAME[jdLevel];
+        }
+      }
+
+      // 手动修正优先级最高：用户说的算，但要留痕
+      if (addSet[key]) {
+        if (row.status === 'missing') {
+          row.status = 'matched';
+          row.evidence = '你手动确认具备该技能（简历原文未提取到直接描述）';
+          row.note = '手动补充：按你的确认计入，建议在简历里补一条带结果的证据';
+          row.manual = true;
+        } else {
+          row.manual = true;
+          row.note += '；已按你的确认视为具备';
+        }
+      }
+      if (offSet[key]) {
+        row.status = 'missing';
+        row.evidence = '';
+        row.note = '你手动移除：按不具备处理';
+        row.manual = true;
+        row.level = '';
+      }
+      return row;
     });
     return items;
   }
@@ -500,7 +758,7 @@ window.OfferFitEngine = (function () {
   // 硬性条件未通过时的匹配度上限（只降不升：取 min(加权分, 44)）
   var HARD_FAIL_SCORE = 44;
 
-  var CONTRACT_VERSION = 'job-fit@1.3.0';
+  var CONTRACT_VERSION = 'job-fit@1.4.0';
 
   // 视角元信息：UI 的选项文案与报告抬头都以这里为准
   var PERSPECTIVES = [
@@ -559,6 +817,77 @@ window.OfferFitEngine = (function () {
       excludedKeys: [],
       effectiveWeight: Math.round(w * 10) / 10
     };
+  }
+
+  /* ---------------- 置信度与匹配区间 ----------------
+     confidence 回答的是「这个分数有多少证据支撑」，不是「模型有多自信」。
+     三组来源：维度权重覆盖、规则命中数量（技能项 / 带证据项）、
+     JD 与简历的字段完整度。任一来源缺失都会降低置信度并放宽匹配区间。
+     区间 = 单点分 ± 不确定度：证据越少，区间越宽，用来提醒「别把 1 分当成定论」。 */
+  var CONF_LEVELS = {
+    high: { key: 'high', label: '高置信度', tone: 'ok', desc: '关键字段基本齐全，区间较窄' },
+    medium: { key: 'medium', label: '中置信度', tone: 'warn', desc: '部分字段或要求缺失，区间已放宽' },
+    low: { key: 'low', label: '低置信度', tone: 'bad', desc: '规则命中少或信息缺失较多，结果只作方向参考' }
+  };
+
+  function confidenceOf(ctx) {
+    ctx = ctx || {};
+    var job = ctx.job || {};
+    var dims = ctx.dims || [];
+    var scored = dims.filter(function (d) { return d && d.score != null; }).length;
+    var total = Number(ctx.total) || 0;
+    var matched = Number(ctx.matched) || 0;
+    var wKnown = Number(ctx.wKnown) || 0;
+    var desc = String(job.description || '');
+    var jdHasReq = /要求|任职|资格|职责|工作内容|你将/.test(desc);
+    var jdYears = ctx.jdYears || null;
+    var jdEdu = ctx.jdEdu || null;
+
+    // 权重合计 100：缺哪一项，就从置信度里扣掉对应的份额
+    var checks = [
+      { ok: wKnown >= 99, w: 16, miss: '有维度缺少可评分的证据（权重覆盖 ' + Math.round(wKnown) + '%）' },
+      { ok: scored >= 3, w: 10, miss: '只有 ' + scored + ' 个维度能评分' },
+      { ok: total >= 6, w: 16, miss: 'JD 可拆解的技能要求只有 ' + total + ' 项，规则命中面偏窄' },
+      { ok: total > 0 && matched >= 2 && (matched / Math.max(1, total)) >= 0.6, w: 14,
+        miss: '带实践证据的技能只有 ' + matched + '/' + total + ' 项（覆盖 ' + Math.round(matched / Math.max(1, total) * 100) + '%，未过 60% 线）' },
+      { ok: jdHasReq, w: 10, miss: 'JD 未包含「任职要求」段落，需求侧信息不完整' },
+      { ok: !!jdYears, w: 8, miss: 'JD 未写明经验年限' },
+      { ok: !!jdEdu, w: 6, miss: 'JD 未标注学历要求' },
+      { ok: !!(job.skillsRequired && String(job.skillsRequired).trim()), w: 4, miss: '未填写「技能筛选」列表' },
+      { ok: ctx.years != null, w: 8, miss: '简历未识别到工作年限' },
+      { ok: !!ctx.edu, w: 4, miss: '简历未识别到学历' },
+      { ok: !!(ctx.city && ctx.city.city), w: 4, miss: '简历未识别到所在城市' }
+    ];
+    var score = 0, reasons = [];
+    checks.forEach(function (c) { if (c.ok) score += c.w; else reasons.push(c.miss); });
+    score = Math.max(0, Math.min(100, score));
+
+    var level = score >= 82 ? CONF_LEVELS.high : (score >= 58 ? CONF_LEVELS.medium : CONF_LEVELS.low);
+    // 不确定度：证据满 → ±4；证据极缺 → ±22，向上取整避免出现「±8.4」这类数字
+    var width = Math.round(Math.max(4, Math.min(22, 4 + (100 - score) * 0.19)));
+
+    return {
+      score: score,
+      level: level.key,
+      label: level.label,
+      tone: level.tone,
+      desc: level.desc,
+      weightCoverage: Math.round(wKnown),
+      reasons: reasons,
+      width: width
+    };
+  }
+
+  // 匹配区间：以单点分为中心，按不确定度向两侧展开；硬性条件封顶时上界不超过封顶值
+  function rangeOf(overall, width, capApplied) {
+    var w = Math.max(0, Number(width) || 0);
+    var score = Number(overall) || 0;
+    var low = Math.round(Math.max(0, score - w));
+    var high = Math.round(Math.min(100, score + w));
+    if (capApplied) high = Math.min(high, HARD_FAIL_SCORE);
+    if (low > score) low = Math.round(score);
+    if (high < score) high = Math.round(score);
+    return { low: low, high: high, width: Math.round(w) };
   }
 
   /* ---------------- 双视角建议 ----------------
@@ -668,6 +997,10 @@ window.OfferFitEngine = (function () {
 
     /* 4. 投递建议 */
     var ap = [];
+    if (c.confLevel === 'low') {
+      ap.push(pvItem('先补信息再看分：当前是低置信度', '信息不足',
+        '匹配区间 ' + c.rangeText + '，说明结论还不够稳。把简历的年限 / 学历 / 技能写清楚，或补全 JD 的任职要求，再跑一次决定投不投。'));
+    }
     if (failLabels.length) {
       ap.push(pvItem('不要把它当作主投岗位', '策略',
         '先解决 ' + joinedOr(failLabels) + '；本岗位可尝试内推或直接沟通，确认是否可放宽，否则优先投门槛相近的。'));
@@ -752,7 +1085,8 @@ window.OfferFitEngine = (function () {
       headline = '当前简历与岗位要求差距较大，建议先补核心能力，或换一个方向更接近的岗位。';
     }
 
-    var summary = '匹配度 ' + c.overall + ' 分（置信度 ' + c.confidence + '%）。' +
+    var summary = '匹配度 ' + c.overall + ' 分，匹配区间 ' + (c.rangeText || c.overall) +
+      '（' + (c.confLabel || '置信度') + ' ' + c.confidence + '%）。' +
       (failLabels.length
         ? '硬性条件「' + joinedOr(failLabels) + '」未通过，按规则以 ' + HARD_FAIL_SCORE + ' 分为上限。'
         : '硬性条件未触发封顶。') +
@@ -807,6 +1141,10 @@ window.OfferFitEngine = (function () {
 
     /* 2. 风险点 */
     var rk = [];
+    if (c.confLevel === 'low') {
+      rk.push(pvItem('信息不足，结论置信度低（匹配区间 ' + c.rangeText + '）', '中影响',
+        '简历或 JD 的关键字段缺失，建议先补齐再判断，避免用半份信息做筛选决定。'));
+    }
     c.failed.forEach(function (f) {
       rk.push(pvItem('硬门槛不满足：' + f.label, '高影响', f.note));
     });
@@ -886,7 +1224,8 @@ window.OfferFitEngine = (function () {
       : (flagLabels.length ? '最大不确定项是「' + joinedOr(flagLabels) + '」'
         : (partialSkills.length ? '最大不确定项是「' + partialSkills[0].name + '」只有关键词'
           : '暂未发现显著风险'));
-    headline = '候选人匹配度 ' + c.overall + ' 分（置信度 ' + c.confidence + '%），' +
+    headline = '候选人匹配度 ' + c.overall + ' 分（区间 ' + (c.rangeText || '—') + '，' +
+      (c.confLabel || '置信度') + ' ' + c.confidence + '%），' +
       strongest + '，' + biggest + '。';
 
     var hcPass = c.hcs.filter(function (h) { return h.status === 'pass'; }).length;
@@ -916,6 +1255,42 @@ window.OfferFitEngine = (function () {
     return normPerspective(role) === 'interviewer' ? interviewerView(ctx) : candidateView(ctx);
   }
 
+  /* ---------------- 简历解析（供「解析结果可编辑」面板使用） ----------------
+     只输出「可被改写的结构化字段」，原文不会被改：面板改的是解析结论，
+     点「应用并重新计算」时通过 overrides 传回 analyze。 */
+  function detectedSkills(raw) {
+    var out = [], seen = {};
+    var rl = lower(raw);
+    SKILLS.forEach(function (s) {
+      var key = lower(s.n);
+      if (seen[key]) return;
+      var hit = -1;
+      for (var i = 0; i < s.a.length && hit < 0; i++) hit = indexOfTerm(rl, s.a[i]);
+      if (hit < 0) hit = indexOfTerm(rl, s.n);
+      if (hit < 0) return;
+      seen[key] = 1;
+      var lv = levelNear(raw, hit);
+      out.push({ name: s.n, at: hit, level: lv, levelName: LEVEL_NAME[lv] || '', category: s.cat || '' });
+    });
+    out.sort(function (a, b) { return a.at - b.at; });
+    return out.slice(0, 30);
+  }
+
+  function parseResume(input) {
+    input = input || {};
+    var resume = String(input.resume || '');
+    var ry = resumeYears(resume);
+    var edu = resumeEdu(resume);
+    var city = resumeCity(resume, input.prefs && input.prefs.city);
+    return {
+      years: ry.years,
+      yearsNote: ry.note,
+      edu: edu,
+      city: city,
+      skills: detectedSkills(resume)
+    };
+  }
+
   /* ---------------- 主流程 ---------------- */
   function analyze(input) {
     var job = input.job || {};
@@ -927,9 +1302,11 @@ window.OfferFitEngine = (function () {
     var hard = cfg.hard || {};
     var role = normPerspective(input.perspective);
     var resumeLower = lower(resume);
+    // 用户在「简历解析结果」里手动改过的字段：只覆盖解析值，不改简历原文
+    var ov = input.overrides || {};
 
     /* --- 技能 --- */
-    var skills = buildSkills(job, resume);
+    var skills = buildSkills(job, resume, ov);
     var total = skills.length;
     var matched = skills.filter(function (s) { return s.status === 'matched'; }).length;
     var partial = skills.filter(function (s) { return s.status === 'partial'; }).length;
@@ -940,12 +1317,28 @@ window.OfferFitEngine = (function () {
     /* --- 经验 --- */
     var jdYears = parseYearsRange(job.expRequirement) || parseYearsRange(job.description || '');
     var ry = resumeYears(resume);
+    if (ov.years !== undefined && ov.years !== null && String(ov.years).trim() !== '') {
+      var ovY = Number(ov.years);
+      if (isFinite(ovY) && ovY >= 0 && ovY <= 60) {
+        ry = { years: Math.round(ovY * 10) / 10, note: '按你在解析结果里修正的值：约 ' + (Math.round(ovY * 10) / 10) + ' 年经验', manual: true };
+      }
+    }
 
     /* --- 学历 / 地点 / 薪资 --- */
     var jdEdu = parseEdu(job.eduRequirement) || parseEdu(job.description || '');
     if (jdEdu && jdEdu.rank === 0) jdEdu = null;
     var rEdu = resumeEdu(resume);
+    if (ov.edu !== undefined && ov.edu !== null && String(ov.edu).trim() !== '') {
+      var ovEduTxt = String(ov.edu).trim();
+      var ovEdu = parseEdu(ovEduTxt);
+      if (ovEduTxt === '未识别' || ovEduTxt === '未知') rEdu = null;
+      else if (ovEdu && ovEdu.rank > 0) rEdu = { rank: ovEdu.rank, name: ovEdu.name, manual: true };
+    }
     var rc = resumeCity(resume, prefs.city);
+    if (ov.city !== undefined && ov.city !== null && String(ov.city).trim() !== '') {
+      var ovCityTxt = String(ov.city).trim();
+      rc = { city: findCity(ovCityTxt) || ovCityTxt, source: '你在解析结果里填写', manual: true };
+    }
     var jobCity = findCity(job.location) || String(job.location || '').trim() || null;
     var jobPay = parseSalary(job.salary);
     var prefPay = parseSalary(prefs.salary);
@@ -1080,7 +1473,14 @@ window.OfferFitEngine = (function () {
     // 全部启用维度的加权分（未封顶）= 「不考虑硬性条件约束的综合评分」的原始值
     var weightedScore = wKnown > 0 ? wScore / wKnown : 0;
     var unconstrained = unconstrainedOf(dims);
-    var confidence = Math.round(Math.max(0, Math.min(100, wKnown)));
+
+    // 置信度：权重覆盖 + 规则命中 + 字段完整度，三者共同决定「这个分数有多可信」
+    var ci = confidenceOf({
+      dims: dims, wKnown: wKnown, total: total, matched: matched,
+      job: job, jdYears: jdYears, jdEdu: jdEdu,
+      years: ry.years, edu: rEdu, city: rc
+    });
+    var confidence = ci.score;
 
     /* --- 硬性条件 --- */
     var hcs = [];
@@ -1129,6 +1529,10 @@ window.OfferFitEngine = (function () {
     var capped = Math.round(clampScore(weightedScore));
     var overall = hardCapApplied ? Math.min(capped, HARD_FAIL_SCORE) : capped;
 
+    // 匹配区间：同一条规则在不同信息完整度下的合理波动范围
+    var scoreRange = rangeOf(overall, ci.width, hardCapApplied);
+    var rangeText = scoreRange.low + '–' + scoreRange.high;
+
     var verdict = verdictOf(overall, th);
 
     /* --- 结论文案：同一组事实，按视角换成对应的决策语言 --- */
@@ -1168,10 +1572,11 @@ window.OfferFitEngine = (function () {
     if (failed.length) sumParts.push('硬性条件未通过：' + failed.map(function (f) { return f.label; }).join('、') + '（匹配度封顶 ' + HARD_FAIL_SCORE + ' 分）');
     else if (flagged.length) sumParts.push('需确认：' + flagged.map(function (f) { return f.label; }).join('、'));
     var summary = '与「' + (job.company || '目标公司') + ' · ' + (job.jobTitle || '目标岗位') + '」的匹配度为 ' + overall +
-      ' 分（置信度 ' + confidence + '%）。' + sumParts.join('；') + '。';
+      ' 分，匹配区间 ' + rangeText + '（' + ci.label + ' ' + confidence + '%）。' + sumParts.join('；') + '。';
     if (unconstrained.score != null) {
       summary += '不考虑硬性条件约束时，全维度加权的综合评分为 ' + unconstrained.score + ' 分。';
     }
+    summary += '该分数是基于规则的匹配提示，不是录用概率。';
 
     /* --- 优势 / 缺口 --- */
     var strengths = [];
@@ -1271,6 +1676,10 @@ window.OfferFitEngine = (function () {
       overall: overall,
       unconstrained: unconstrained.score,
       confidence: confidence,
+      confLevel: ci.level,
+      confLabel: ci.label,
+      confReasons: ci.reasons,
+      rangeText: rangeText,
       verdict: verdict,
       jobPay: jobPay,
       prefTarget: prefTarget,
@@ -1301,6 +1710,17 @@ window.OfferFitEngine = (function () {
         }
       },
       confidence: confidence,
+      confidenceMeta: {
+        level: ci.level,
+        label: ci.label,
+        tone: ci.tone,
+        desc: ci.desc,
+        weightCoverage: ci.weightCoverage,
+        reasons: ci.reasons,
+        rangeWidth: scoreRange.width
+      },
+      scoreRange: scoreRange,
+      scoreNote: '分数是「基于规则的匹配提示」，不是录用概率，也不预测面试结果。',
       verdict: verdict,
       recommendation: rec,
       summary: summary,
@@ -1322,12 +1742,14 @@ window.OfferFitEngine = (function () {
         years: ry.years,
         yearsNote: ry.note,
         jdYears: jdYears,
+        jdEdu: jdEdu,
         edu: rEdu,
         city: rc,
         salary: jobPay,
         engine: input.engine || 'local',
         masked: !!input.masked,
         perspective: role,
+        overrides: input.overrides && Object.keys(input.overrides).length ? input.overrides : null,
         thresholds: th
       },
       evidence: strengths.slice(0, 3),
@@ -1391,15 +1813,21 @@ window.OfferFitEngine = (function () {
       '仅输出一个 JSON 对象，不要输出 markdown 代码块、解释或前后缀文字。',
       'JSON 结构必须严格为：',
       '{"overallScore":number,"unconstrainedScore":number|null,"confidence":number,"verdict":"strong|good|moderate|weak|poor","recommendation":string,"summary":string,' +
+      '"scoreRange":{"low":number,"high":number,"width":number},"confidenceMeta":{"level":"high|medium|low","label":string,"reasons":string[]},' +
       '"dimensions":[{"key":"technical|experience|behavior|career","label":string,"score":number|null,"weight":number,"note":string,"evidence":string[]}],' +
       '"hardConstraints":[{"label":string,"status":"pass|flag|fail|unknown","note":string}],' +
       '"strengths":string[],"gaps":string[],"risks":string[],"advice":string[],' +
       '"perspective":{"role":"' + pmeta.key + '","headline":string,"summary":string,"badge":{"label":string},' +
       '"sections":[{"key":string,"title":string,"items":[{"text":string,"tag":string,"note":string}]}]},' +
       '"generatedAt":"ISO-8601","skillVersion":"' + CONTRACT_VERSION + '"}',
-      '评分规则：overallScore 为 0-100 的加权总分，按已启用维度权重加权；某维度 score 为 null 时按其余已知权重重新归一化；' +
-      'confidence 等于已知维度权重之和（0-100）。' +
+      '评分规则：overallScore 为 0-100 的加权总分，按已启用维度权重加权；某维度 score 为 null 时按其余已知权重重新归一化。' +
       '任一项硬性条件 status 为 fail 时，overallScore 取 min(加权总分, ' + HARD_FAIL_SCORE + ')（只降不升）。',
+      'confidence 为 0-100 的「证据置信度」：综合维度权重覆盖、可拆解的技能要求数量、JD 与简历关键字段（年限 / 学历 / 城市 / 技能筛选）的完整度；' +
+      '信息缺失就扣分，不要因为「看起来合理」给高分。',
+      'scoreRange 为匹配区间：以 overallScore 为中心、按证据完整度向两侧展开（证据不足时更宽），low ≤ overallScore ≤ high；' +
+      '硬性条件封顶时 high 不得超过 ' + HARD_FAIL_SCORE + '。',
+      'confidenceMeta.level：≥82 为 high，≥58 为 medium，其余为 low；reasons 用中文列出导致置信度下降的具体原因（最多 4 条，没有则为空数组）。',
+      'summary 必须点明「这是基于规则的匹配提示，不是录用概率」；不要用「录用概率」「通过率」这类表述。',
       'unconstrainedScore 为「不考虑硬性条件约束的综合评分」：与 overallScore 使用同一套全维度加权计算，' +
       '只是不施加硬性门槛封顶，因此任何硬性条件 fail 都不得影响该分值；没有任何维度可评分时输出 null。',
       '判定阈值：strong ≥ ' + th.strong + '，good ≥ ' + th.good + '，moderate ≥ ' + th.moderate + '，更低为 weak/poor。',
@@ -1654,6 +2082,19 @@ window.OfferFitEngine = (function () {
       var un = Number(data.unconstrainedScore);
       if (!isFinite(un) || un < 0 || un > 100) errs.push('unconstrainedScore 不在 0-100');
     }
+    // scoreRange / confidenceMeta 为 1.4.0 新增字段：缺失或结构不对时由本地重算，不判失败
+    if (data.scoreRange !== undefined && data.scoreRange !== null) {
+      var sr = data.scoreRange;
+      var lo = Number(sr && sr.low), hi = Number(sr && sr.high);
+      if (!sr || typeof sr !== 'object' || !isFinite(lo) || !isFinite(hi) || lo < 0 || hi > 100 || lo > hi) {
+        errs.push('scoreRange 非法（需 low ≤ high，且都在 0-100）');
+      }
+    }
+    if (data.confidenceMeta !== undefined && data.confidenceMeta !== null) {
+      var cm = data.confidenceMeta;
+      if (typeof cm !== 'object' || Array.isArray(cm)) errs.push('confidenceMeta 必须是对象');
+      else if (cm.level !== undefined && ['high', 'medium', 'low'].indexOf(cm.level) === -1) errs.push('confidenceMeta.level 取值非法');
+    }
     if (!VERDICTS[data.verdict]) errs.push('verdict 取值非法');
     if (!Array.isArray(data.dimensions) || !data.dimensions.length) errs.push('dimensions 为空');
     else {
@@ -1702,6 +2143,14 @@ window.OfferFitEngine = (function () {
     HARD_FAIL_SCORE: HARD_FAIL_SCORE,
     clampScore: clampScore,
     unconstrainedOf: unconstrainedOf,
+    parseResume: parseResume,
+    detectedSkills: detectedSkills,
+    confidenceOf: confidenceOf,
+    rangeOf: rangeOf,
+    canonicalSkill: canonicalSkill,
+    CONF_LEVELS: CONF_LEVELS,
+    LEVEL_NAME: LEVEL_NAME,
+    EQUIV: EQUIV,
     parseSalary: parseSalary,
     parseYearsRange: parseYearsRange,
     resumeYears: resumeYears,

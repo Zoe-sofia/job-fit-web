@@ -62,7 +62,7 @@ const CFG = {
 test('契约版本与常量', () => {
   const { engine } = load();
   assert.equal(engine.HARD_FAIL_SCORE, 44);
-  assert.equal(engine.CONTRACT_VERSION, 'job-fit@1.3.0');
+  assert.equal(engine.CONTRACT_VERSION, 'job-fit@1.4.0');
   assert.equal(engine.PERSPECTIVES.length, 2);
   assert.equal(engine.PERSPECTIVES.map((p) => p.key).join(','), 'candidate,interviewer');
   assert.equal(engine.DEFAULT_DIMS.length, 4);
@@ -72,7 +72,7 @@ test('契约版本与常量', () => {
 test('完整输入产出合法结构', () => {
   const { engine } = load();
   const r = engine.analyze({ job: JOB, resume: RESUME, prefs: { city: '深圳', salary: '30K' }, config: CFG });
-  assert.equal(r.skillVersion, 'job-fit@1.3.0');
+  assert.equal(r.skillVersion, 'job-fit@1.4.0');
   assert.ok(r.overallScore >= 0 && r.overallScore <= 100);
   assert.ok(['strong', 'good', 'moderate', 'weak', 'poor'].includes(r.verdict));
   assert.equal(r.dimensions.length, 4);

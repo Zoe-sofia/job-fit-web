@@ -69,6 +69,8 @@
     { h: 'result.unconstrainedScore', w: 20, get: function (r) { return numOrText(result(r).unconstrainedScore); } },
     { h: 'result.scoreMeta', w: 44, get: function (r) { return jsonText(result(r).scoreMeta); } },
     { h: 'result.confidence', w: 14, get: function (r) { return numOrText(result(r).confidence); } },
+    { h: 'result.confidenceMeta', w: 40, get: function (r) { return jsonText(result(r).confidenceMeta); } },
+    { h: 'result.scoreRange', w: 22, get: function (r) { return jsonText(result(r).scoreRange); } },
     { h: 'result.verdict', w: 12, get: function (r) { return result(r).verdict; } },
     { h: 'result.recommendation', w: 52, get: function (r) { return result(r).recommendation; } },
     { h: 'result.summary', w: 52, get: function (r) { return result(r).summary; } },
@@ -115,7 +117,9 @@
       ['关于本文件', '字段、顺序、内容与旧版 JSON 导出一致，仅载体改为 Excel；数值列是数字，可直接排序与求和'],
       ['取值说明：role', 'candidate = 求职者视角，interviewer = 面试官视角'],
       ['取值说明：硬性条件 status', 'pass = 通过，flag = 存疑，fail = 不通过，unknown = 未知'],
-      ['取值说明：技能 status', 'matched = 有实践，partial = 仅关键词，missing = 缺失'],
+      ['取值说明：技能 status', 'matched = 有实践，partial = 仅关键词或层级不足，missing = 缺失'],
+      ['取值说明：技能 level', '简历体现的层级 / JD 要求的层级（了解 < 熟悉 < 熟练 < 精通）；未写出等级时留空'],
+      ['取值说明：scoreRange / confidenceMeta', 'scoreRange.low–high 为匹配区间；confidenceMeta.level 取 high / medium / low。分数是规则匹配提示，不是录用概率'],
       ['关于 jobKey', '内部归并键（公司 + 控制符 U+0001 + 岗位名）；本表用「 | 」替代该控制符，「记录JSON」表保留原值']
     ].forEach(function (r) { rows.push(r); });
     return { name: '导出说明', rows: rows, widths: [26, 96], wrap: true };
@@ -210,13 +214,16 @@
   }
 
   function skillSheet(records) {
-    var rows = [HEAD_COLS.concat(['序号', 'name', 'status', 'evidence', 'note'])];
+    var rows = [HEAD_COLS.concat(['序号', 'name', 'status', 'level', 'evidence', 'note'])];
     records.forEach(function (r) {
       arr(result(r).skills).forEach(function (s, i) {
-        rows.push(head(r).concat([i + 1, obj(s).name, obj(s).status, obj(s).evidence, obj(s).note]));
+        rows.push(head(r).concat([
+          i + 1, obj(s).name, obj(s).status, obj(s).level,
+          obj(s).evidence, obj(s).note
+        ]));
       });
     });
-    return { name: '技能明细', rows: rows, widths: HEAD_W.concat([7, 20, 12, 44, 40]), wrap: true };
+    return { name: '技能明细', rows: rows, widths: HEAD_W.concat([7, 20, 12, 18, 44, 44]), wrap: true };
   }
 
   function deletedSheet(deleted) {

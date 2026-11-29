@@ -1,10 +1,10 @@
-# 分析契约 `job-fit@1.3.0`
+# 分析契约 `job-fit@1.4.0`
 
 本文是 OfferFit 的**唯一口径来源**。`engine.js`（本地引擎）与 `app.js`（AI 模式结果归一化）都必须遵守它；改口径必须同时改本文与 UI 文案。
 
 > 为什么要有这份文档：同一份简历，不同工具给出 68、72、85 三个分，用户无法判断该信谁。把规则写死并公开，分数才可复核、可争论、可改进。
 
-> 1.3.0 相对 1.2.0 是**兼容性扩展**：评分、硬性条件、封顶语义完全不变，仅新增 `perspective`（分析视角）字段与视角化建议段落；旧字段一个未删。只按 1.2.0 读取结果的调用方可以忽略新字段。
+> 1.4.0 相对 1.3.0 有两处变化：① 新增 `scoreRange`（匹配区间）与 `confidenceMeta`（置信度档位与原因），`confidence` 的含义从「维度权重覆盖」升级为「证据置信度」（见第六节）——这是**口径变化**，故升 minor；② 新增同义词 / 技能层级与 `overrides`（手动修正解析结果），只影响技术维度的判定精度，不改加权与封顶公式。旧字段一个未删，`scoreRange` / `confidenceMeta` 缺失时按旧结果降级渲染。
 
 ---
 
@@ -25,6 +25,7 @@
 | `options.hard{}` | — | 五项硬性条件的开关，默认全开 |
 | `options.masked` | — | 简历是否已脱敏（仅影响 `meta`，不影响分数） |
 | `perspective` | — | 分析视角：`candidate`（默认，求职者）/ `interviewer`（面试官）。**只影响建议的组织方式，绝不参与打分** |
+| `overrides` | — | 手动修正的简历解析字段：`years`（年限）、`edu`（学历，"未识别" 表示清空）、`city`（城市）、`skills`（确认具备）、`skillsOff`（确认不具备）。**只覆盖解析结论，不改简历原文**，见第十节 |
 
 ## 二、四个维度与默认权重
 
@@ -45,6 +46,8 @@
 ```
 
 **按已知权重归一化**，而不是固定除以 100：当某维度因证据不足而无法评分时，它不进入分母，避免「没写软技能 → 总分被无端拉低」。代价是置信度会下降，见第六节。
+
+技术维度的原始覆盖率 `coverage = (matched + partial × 0.5) / total`，其中 `matched` 的判定包含三层：关键词是否出现 → 是否带使用场景 → **技能层级是否达到 JD 要求**（差 ≥2 级降为 `partial`，见第十节）。同义词与等价写法在比对前先归并，避免「写了 Data Analytics 但 JD 写数据分析」被判缺失。
 
 若所有维度都无法评分（`已知权重 = 0`），`overallScore = 0`，`unconstrainedScore = null`。
 
@@ -88,7 +91,7 @@ unconstrainedScore = round(加权分)
 
 ```json
 {
-  "contract": "job-fit@1.3.0",
+  "contract": "job-fit@1.4.0",
   "capMode": "min",
   "hardCapApplied": true,
   "hardCap": 44,
@@ -104,7 +107,7 @@ unconstrainedScore = round(加权分)
 }
 ```
 
-## 六、结论与置信度
+## 六、结论、置信度与匹配区间
 
 | 分数区间 | `verdict` | 中文 |
 |---|---|---|
@@ -116,11 +119,45 @@ unconstrainedScore = round(加权分)
 
 默认阈值下即 30。该下限随「一般」阈值联动，且不会低于 30。
 
+### 6.1 置信度 `confidence`（0–100）
+
+**置信度不是「AI 有多自信」，而是「这个分数有多少证据支撑」**。三项来源，权重合计 100：
+
+| 来源 | 份额 | 触发条件（不满足即扣分） |
+|---|---|---|
+| 维度权重覆盖 | 26 | 已知权重 100（16）+ 至少 3 个维度可评分（10） |
+| 规则命中面 | 30 | JD 可拆解要求 ≥ 6 项（16）+ 带实践证据 ≥ 2 项且覆盖率 ≥ 60%（14） |
+| JD 完整度 | 28 | 含任职要求段落（10）+ 写明年限（8）+ 标注学历（6）+ 填了技能筛选（4） |
+| 简历完整度 | 16 | 识别到年限（8）+ 学历（4）+ 城市（4） |
+
+`confidence = Σ 满足项的份额`，缺失项逐条写入 `confidenceMeta.reasons`。四个维度全部可评分、字段齐全、命中充分 → 100；只有一句话的简历 + 一句话的 JD → 30 上下。
+
+档位：
+
+| `confidenceMeta.level` | 条件 | 文案 |
+|---|---|---|
+| `high` | ≥ 82 | 高置信度 |
+| `medium` | ≥ 58 | 中置信度 |
+| `low` | < 58 | 低置信度 |
+
+低置信度必须在求职者视角的「投递建议」与面试官视角的「风险点」里各出现一条，指出「先补信息再看分」，不允许只降低数字、不做解释。
+
+### 6.2 匹配区间 `scoreRange`
+
 ```
-confidence = round(Σ 已知权重)    // 0–100
+不确定度 width = clamp(round(4 + (100 − confidence) × 0.19), 4, 22)
+low  = max(0, overallScore − width)
+high = min(100, overallScore + width)
+若硬性条件封顶：high = min(high, 44)
 ```
 
-**置信度不是「AI 有多自信」，而是「有多少权重是有证据支撑的」**。四个维度全部可评分 → 100；只有技术维度有证据 → 30。看到低置信度时，正确反应是「简历信息不足」，而不是「工具不准」。
+- 区间**必须包含**单点分：`low ≤ overallScore ≤ high`。
+- 证据齐全时约 ±4，证据稀薄时可达 ±22；区间过宽本身就是「别太当真」的信号。
+- 封顶时上界不超过 44，与第五节口径一致；具体值见 `unconstrainedScore`。
+
+### 6.3 表述红线
+
+任何展示分数的地方（结果区、记录详情、Markdown 报告、Excel 导出、页脚）都必须能看出：**这是基于规则的匹配提示，不是录用概率，也不预测面试结果**（`scoreNote` 字段 + 页脚固定说明 + 结果区常驻一行）。
 
 ## 七、输出结构
 
@@ -129,7 +166,10 @@ confidence = round(Σ 已知权重)    // 0–100
   "overallScore": 44,
   "unconstrainedScore": 58,
   "scoreMeta": { "...": "见上" },
-  "confidence": 100,
+  "confidence": 72,
+  "confidenceMeta": { "level": "low", "label": "低置信度", "tone": "bad", "weightCoverage": 85, "reasons": ["JD 未写明经验年限", "简历未识别到学历"], "rangeWidth": 9 },
+  "scoreRange": { "low": 35, "high": 53, "width": 9 },
+  "scoreNote": "分数是「基于规则的匹配提示」，不是录用概率，也不预测面试结果。",
   "verdict": "moderate",
   "recommendation": "一句话结论",
   "summary": "结构化摘要，含封顶说明",
@@ -139,7 +179,7 @@ confidence = round(Σ 已知权重)    // 0–100
   "gaps": ["…"],
   "risks": ["…"],
   "fitPoints": [{ "req": "JD 要求", "ev": "简历证据" }],
-  "skills": [{ "name": "Vue", "status": "matched|partial|missing", "evidence": "…" }],
+  "skills": [{ "name": "Vue", "status": "matched|partial|missing", "jdLevel": 4, "resLevel": 2, "level": "熟悉 / 要求精通", "evidence": "…", "note": "…", "manual": false }],
   "advice": ["…"],
   "perspective": {
     "role": "candidate",
@@ -154,7 +194,7 @@ confidence = round(Σ 已知权重)    // 0–100
   "meta": { "skillCoverage": 62, "years": 3, "edu": "本科", "engine": "local", "masked": true, "perspective": "candidate", "thresholds": {} },
   "evidence": ["…"],
   "generatedAt": "2026-11-21T09:00:00.000Z",
-  "skillVersion": "job-fit@1.3.0"
+  "skillVersion": "job-fit@1.4.0"
 }
 ```
 
@@ -218,7 +258,58 @@ AI 模式额外要求：模型只负责 `summary` / `strengths` / `gaps` / `risk
 6. **导出载体是 Excel，口径不变**：`assets/js/record-export.js` 把同一个 `toStore()` 结果映射为多张工作表——「分析记录」表的列顺序必须等于 record 的键顺序（对象按点号展开），数组字段各自成表且行序等于数组顺序，「记录JSON」表必须是 `JSON.stringify(payload, null, 2)` 的逐行原文。字段、顺序、内容不得因换载体而变化；数值字段必须写成数字而非文本。
 7. 存储：一个键 `offerfit.records.v1`，开启保存写 `localStorage`，关闭只写 `sessionStorage`；两处按 `id` 合并，不互相覆盖。上限 200 条，超出只丢最旧。
 
-## 十、改动这份契约
+## 十、同义词、技能层级与手动修正
+
+### 10.1 同义词 / 技能等价（`EQUIV`）
+
+只归并**同一能力的不同写法**，不做上下位包含：
+
+| 类型 | 例子 |
+|---|---|
+| 中英互写 | 数据分析 ≈ Data Analytics / data analysis；项目管理 ≈ project management；跨部门协作 ≈ cross-functional |
+| 行业缩写 | S&OP / MRP / WMS / TMS / KPI / OKR / PMP / EDI |
+| 版本与别名 | Vue3 / vue.js、ES6 / ECMAScript、.NET Core / dotnet、K8s / Kubernetes |
+
+两条硬约束：
+
+1. **不做上下位**：写了「数据仓库」不代表会「数据分析」，写了「SQL」不代表会「MySQL」——这类只能靠简历原文另给证据。
+2. **英文按词边界匹配**，且短缩写不吃带点号的技术名：`Java` 永不命中 `JavaScript`，`js` 不会命中 `Node.js`，`SQL` 不会命中 `MySQL`。
+
+歧义缩写（`PM`）不写进词表，按句内上下文消解：出现项目 / 交付 / 排期 / 里程碑 → 项目管理；出现需求 / PRD / 产品 / 用户 → 需求分析；都没有 → **不计分**（宁可不给分，也不乱给分）。
+
+### 10.2 技能层级
+
+| 层级 | 中文 | 英文 |
+|---|---|---|
+| 4 | 精通 | expert / master / advanced |
+| 3 | 熟练 | proficient / strong |
+| 2 | 熟悉 | familiar / solid |
+| 1 | 了解 | basic / beginner |
+
+- 只在**简历与 JD 都写了等级**时比较；任一侧没写就不比较，避免把「没写等级」误判为「等级不够」。
+- 差 ≥2 级：`status` 降为 `partial`，`note` 明确写「层级差 N 级」。
+- 差 1 级：保持原判定，`note` 提示「层级略低」。
+- 等级词只在同一行内生效：下一行的「精通 SQL」不会被算作上一行技能的等级。
+
+### 10.3 手动修正 `overrides`
+
+简历解析结果（技能 / 年限 / 学历 / 城市）允许在页面上直接改，点「应用并重新计算」后作为 `overrides` 传入：
+
+| 字段 | 语义 |
+|---|---|
+| `years` | 直接用该年限替换解析值，`meta.yearsNote` 标注「按你修正的值」 |
+| `edu` | 学历名（大专 / 本科 / 硕士 / 博士）；`"未识别"` 表示清空学历判定 |
+| `city` | 现居 / 期望城市，替换简历解析结果 |
+| `skills` | 确认具备的技能：命中 JD 要求时按 `matched` 计入，`note` 标注「手动补充」 |
+| `skillsOff` | 确认不具备的技能：按 `missing` 处理，`note` 标注「手动移除」 |
+
+约束：
+
+1. **不改原文**：修正只作用于判定，简历文本一个字都不动，导出与记录都不含改写后的文本。
+2. **留痕**：`meta.overrides` 记录当次用了哪些修正，记录导出后仍可复现同一口径。
+3. **不编造证据**：`skills` 补进来的是「用户确认」，`evidence` 写「你手动确认具备该技能」，不得伪造简历原句。
+
+## 十一、改动这份契约
 
 任何影响分数的改动，PR 必须包含：
 
@@ -226,6 +317,7 @@ AI 模式额外要求：模型只负责 `summary` / `strengths` / `gaps` / `risk
 2. 至少一组「同一输入的前后分数对比」
 3. UI 文案同步（配置区说明、页脚、报告导出）
 4. 若改动 `perspective` 结构，需同步 `skills/job-fit` 与页面渲染
-5. 若改动记录结构，需同步 `assets/js/store.js`、`tests/records.test.mjs` 与 `data/records.json` 的 `schema`，以及 `assets/js/record-export.js` 的列定义与 `tests/xlsx.test.mjs` 的顺序断言
+5. 若改动置信度 / 区间算法或同义词表，需同步 `tests/scoring.test.mjs` 与页面上的置信度说明
+6. 若改动记录结构，需同步 `assets/js/store.js`、`tests/records.test.mjs` 与 `data/records.json` 的 `schema`，以及 `assets/js/record-export.js` 的列定义与 `tests/xlsx.test.mjs` 的顺序断言
 
-版本号递增规则：口径不兼容（分数含义变化）→ 升 minor；仅新增输出字段或措辞修复 → 升 patch；新增字段但不改分数语义时，需在文首写明「兼容性扩展」。当前版本 `1.3.0`。
+版本号递增规则：口径不兼容（分数含义变化）→ 升 minor；仅新增输出字段或措辞修复 → 升 patch；新增字段但不改分数语义时，需在文首写明「兼容性扩展」。当前版本 `1.4.0`。

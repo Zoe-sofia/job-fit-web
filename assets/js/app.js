@@ -41,6 +41,10 @@
     prefs: { city: '', salary: '' },
     result: null,
     resultSig: '',
+    // 简历解析结果的「手动修正」：只覆盖解析值，不改简历原文
+    prs: { years: '', edu: '', city: '', off: [], add: [] },
+    prsTouched: { years: false, edu: false, city: false },
+    prsAuto: null,
     history: [],
     histDeleted: [],
     histWarn: '',
@@ -72,11 +76,11 @@
     updateEngineUI();
     updateCounts();
     updateShield();
+    syncParsed();
     syncTheme();
     renderHistory();
     loadRepoBaseline();
   }
-
   /* ================= 主题 ================= */
   function syncTheme() {
     var T = window.OfferFitTheme;
@@ -168,7 +172,7 @@
       updateCounts();
       updateShield();
       clearTimeout(timer);
-      timer = setTimeout(updatePreview, 180);
+      timer = setTimeout(function () { updatePreview(); syncParsed(); }, 180);
     });
 
     $('tab-paste').addEventListener('click', function () { switchTab('paste'); });
@@ -206,6 +210,69 @@
     });
 
     $('btnToggleMask').addEventListener('click', toggleMask);
+
+    /* 解析结果可编辑：字段改动只标记「已手改」，真正重算要点按钮 */
+    if ($('prsYears')) {
+      $('prsYears').addEventListener('input', function () {
+        S.prs.years = this.value;
+        S.prsTouched.years = true;
+        renderPrsNote();
+      });
+      $('prsEdu').addEventListener('change', function () {
+        S.prs.edu = this.value;
+        S.prsTouched.edu = true;
+        renderPrsNote();
+      });
+      $('prsCity').addEventListener('input', function () {
+        S.prs.city = this.value;
+        S.prsTouched.city = true;
+        renderPrsNote();
+      });
+
+      function addSkill() {
+        var el = $('prsSkillAdd');
+        var v = String(el.value || '').trim();
+        if (!v) return;
+        var name = E.canonicalSkill(v);
+        var exists = (S.prsAuto && S.prsAuto.skills || []).some(function (s) { return s.name === name; });
+        if (name && S.prs.off.indexOf(name) !== -1) {
+          S.prs.off = S.prs.off.filter(function (x) { return x !== name; });
+        } else if (name && !exists && S.prs.add.indexOf(name) === -1) {
+          S.prs.add.push(name);
+        }
+        el.value = '';
+        renderPrsSkills();
+        renderPrsNote();
+      }
+      $('btnPrsAdd').addEventListener('click', addSkill);
+      $('prsSkillAdd').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); addSkill(); }
+      });
+      $('prsSkills').addEventListener('click', function (e) {
+        var restore = e.target.closest('#btnPrsRestore');
+        if (restore) {
+          S.prs.off = [];
+          renderPrsSkills();
+          renderPrsNote();
+          return;
+        }
+        var x = e.target.closest('.chipchip__x');
+        if (!x) return;
+        var name = x.getAttribute('data-skill');
+        if (x.getAttribute('data-added') === '1') {
+          S.prs.add = S.prs.add.filter(function (n) { return n !== name; });
+        } else if (S.prs.off.indexOf(name) === -1) {
+          S.prs.off.push(name);
+        }
+        renderPrsSkills();
+        renderPrsNote();
+      });
+      $('btnPrsReset').addEventListener('click', function () {
+        syncParsed(true);
+        flash(this, '已恢复自动解析');
+      });
+      $('btnPrsApply').addEventListener('click', applyParsed);
+    }
 
     // 隐私遮罩：未聚焦时遮住原始输入，避免旁人一眼看到联系方式
     $('resumeText').addEventListener('focus', updateShield);
@@ -421,6 +488,7 @@
       job: collectJob(),
       cfg: collectConfig(),
       prefs: { city: $('prefCity').value.trim(), salary: $('prefSalary').value.trim() },
+      ov: overridesOf(),
       resume: resume.length + '|' + resume.slice(0, 32) + '|' + resume.slice(-32)
     });
   }
@@ -439,7 +507,8 @@
         prefs: { city: $('prefCity').value.trim(), salary: $('prefSalary').value.trim() },
         config: collectConfig(),
         engine: 'local',
-        perspective: S.perspective
+        perspective: S.perspective,
+        overrides: overridesOf()
       });
       // 只换视角相关文案，分数与证据保持原样
       S.result.perspective = local.perspective;
@@ -517,6 +586,115 @@
     $('descCount').textContent = d + ' 字';
   }
 
+  /* ================= 简历解析结果（可编辑） =================
+     解析出来的字段允许直接改：技能 / 年限 / 学历 / 城市。
+     改完点「应用并重新计算」把修正值作为 overrides 传给引擎，
+     重算只覆盖解析结论，不改简历原文，也不编造证据。 */
+  var EDU_OPTS = ['', '大专', '本科', '硕士', '博士', '未识别'];
+
+  function syncParsed(force) {
+    var box = $('parsedBox');
+    if (!box) return;
+    var raw = S.resumeRaw;
+    if (!raw || raw.replace(/\s/g, '').length < 20) {
+      box.hidden = true;
+      S.prsAuto = null;
+      return;
+    }
+    var auto = E.parseResume({ resume: raw, prefs: { city: $('prefCity') ? $('prefCity').value.trim() : '' } });
+    S.prsAuto = auto;
+    box.hidden = false;
+
+    // 未手动改过的字段跟随自动解析；改过的保留用户值
+    if (force || !S.prsTouched.years) S.prs.years = auto.years == null ? '' : String(auto.years);
+    if (force || !S.prsTouched.edu) S.prs.edu = auto.edu ? auto.edu.name : '';
+    if (force || !S.prsTouched.city) S.prs.city = (auto.city && auto.city.city) || '';
+    if (force) { S.prs.off = []; S.prs.add = []; S.prsTouched = { years: false, edu: false, city: false }; }
+
+    $('prsYears').value = S.prs.years;
+    $('prsEdu').value = EDU_OPTS.indexOf(S.prs.edu) === -1 ? '' : S.prs.edu;
+    $('prsCity').value = S.prs.city;
+    renderPrsSkills();
+    renderPrsNote();
+  }
+
+  function renderPrsSkills() {
+    var wrap = $('prsSkills');
+    if (!wrap) return;
+    var auto = (S.prsAuto && S.prsAuto.skills) || [];
+    var chips = [];
+    auto.forEach(function (s) {
+      if (S.prs.off.indexOf(s.name) !== -1) return;
+      chips.push({ name: s.name, lv: s.levelName || '', on: true });
+    });
+    S.prs.add.forEach(function (n) {
+      chips.push({ name: n, lv: '', on: true, added: true });
+    });
+    var html = chips.map(function (c) {
+      return '<span class="chipchip' + (c.added ? ' is-added' : '') + '">' +
+        esc(c.name) + (c.lv ? '<em>' + esc(c.lv) + '</em>' : '') +
+        '<button type="button" class="chipchip__x" data-skill="' + esc(c.name) + '" data-added="' + (c.added ? '1' : '0') +
+        '" aria-label="移除 ' + esc(c.name) + '">×</button></span>';
+    }).join('');
+    if (S.prs.off.length) {
+      html += '<span class="chipoff">已忽略 ' + S.prs.off.length + ' 项：' +
+        S.prs.off.map(function (n) { return esc(n); }).join('、') +
+        ' <button type="button" class="linkbtn" id="btnPrsRestore">恢复</button></span>';
+    }
+    wrap.innerHTML = html || '<span class="chipoff">未识别到技能项，可在下方手动补充。</span>';
+  }
+
+  function renderPrsNote() {
+    var el = $('prsNote');
+    if (!el) return;
+    var bits = [];
+    if (S.prsTouched.years || S.prsTouched.edu || S.prsTouched.city || S.prs.add.length || S.prs.off.length) {
+      bits.push('已把你的修改作为重算输入；简历原文不会被改动。');
+    } else if (S.prsAuto) {
+      bits.push(S.prsAuto.yearsNote || '未能从时间区间统计年限');
+      if (S.prsAuto.edu) bits.push('学历：' + S.prsAuto.edu.name);
+      if (S.prsAuto.city && S.prsAuto.city.city) bits.push('城市：' + S.prsAuto.city.city + '（' + (S.prsAuto.city.source || '简历') + '）');
+    }
+    el.textContent = bits.join(' · ');
+  }
+
+  // 传给引擎的修正值：只带用户真的改过的字段，避免「自动解析值」被当成手动修正
+  function overridesOf() {
+    var ov = {};
+    var y = String(S.prs.years == null ? '' : S.prs.years).trim();
+    if (S.prsTouched.years && y !== '' && isFinite(Number(y))) ov.years = Number(y);
+    if (S.prsTouched.edu && S.prs.edu) ov.edu = S.prs.edu;
+    if (S.prsTouched.city && S.prs.city.trim()) ov.city = S.prs.city.trim();
+    if (S.prs.add.length) ov.skills = S.prs.add.slice();
+    if (S.prs.off.length) ov.skillsOff = S.prs.off.slice();
+    return ov;
+  }
+
+  function hasOverrides() {
+    var ov = overridesOf();
+    return Object.keys(ov).length > 0;
+  }
+
+  // 应用修改并重新计算：有结果就重跑，没结果就当作正式分析
+  function applyParsed() {
+    var hasRaw = S.resumeRaw.replace(/\s/g, '').length >= 20;
+    if (!hasRaw) { flash($('btnPrsApply'), '先填写简历'); return; }
+    var v = validate();
+    var jobReady = !v.errors.some(function (e) {
+      return ['jobTitle', 'company', 'location', 'salary', 'description'].indexOf(e.target) !== -1;
+    });
+    if (!jobReady) {
+      applyErrors(v.errors);
+      showAlert(v.errors.filter(function (e) {
+        return ['jobTitle', 'company', 'location', 'salary', 'description'].indexOf(e.target) !== -1;
+      }));
+      return;
+    }
+    flash($('btnPrsApply'), hasOverrides() ? '已按修正值重算' : '已按自动解析重算');
+    run();
+  }
+
+
   /* ================= 文件导入 ================= */
   function handleFile(file) {
     clearFieldError('fileErr');
@@ -539,6 +717,7 @@
       updateCounts();
       updatePreview();
       updateShield();
+      syncParsed(true);
       info.innerHTML = '<b>' + esc(file.name) + '</b><span class="ok">已解析 ' + clean.length + ' 字' +
         (res.pages ? ' · ' + res.pages + ' 页' : '') + '</span>';
       $('resumeFile').value = '';
@@ -742,7 +921,7 @@
         try {
           var r = E.analyze({
             resume: S.resumeRaw, job: job, prefs: prefs, config: cfg,
-            engine: 'local', perspective: S.perspective
+            engine: 'local', perspective: S.perspective, overrides: overridesOf()
           });
           finish(r, t0);
         } catch (err) {
@@ -953,7 +1132,7 @@
         var prefs = { city: $('prefCity').value.trim(), salary: $('prefSalary').value.trim() };
         var local = E.analyze({
           resume: S.resumeRaw, job: job, prefs: prefs, config: cfg,
-          engine: 'local', perspective: S.perspective
+          engine: 'local', perspective: S.perspective, overrides: overridesOf()
         });
         var r = normalizeApiResult(data, local, job, cfg);
         finish(r, t0);
@@ -1040,6 +1219,22 @@
       summary += (summary ? ' ' : '') + '不考虑硬性条件约束时，全维度加权的综合评分为 ' + unc.score + ' 分。';
     }
 
+    // 置信度与匹配区间一律按本地事实重算：模型的自评不参与，避免「模型说很确定」就变高
+    var lm = local.meta || {};
+    var ci = E.confidenceOf({
+      dims: dims,
+      wKnown: dims.reduce(function (a, d) { return (d.score != null && d.weight > 0) ? a + d.weight : a; }, 0),
+      total: lm.skillTotal || 0,
+      matched: lm.skillMatched || 0,
+      job: job,
+      jdYears: lm.jdYears,
+      jdEdu: lm.jdEdu,
+      years: lm.years,
+      edu: lm.edu,
+      city: lm.city
+    });
+    var scoreRange = E.rangeOf(overall, ci.width, hardFails.length > 0);
+
     return {
       overallScore: overall,
       unconstrainedScore: unc.score == null ? null : base,
@@ -1058,7 +1253,19 @@
           effectiveWeight: unc.effectiveWeight
         }
       },
-      confidence: Math.max(0, Math.min(100, Math.round(Number(data.confidence)))),
+      confidence: ci.score,
+      confidenceMeta: {
+        level: ci.level,
+        label: ci.label,
+        tone: ci.tone,
+        desc: ci.desc,
+        weightCoverage: ci.weightCoverage,
+        reasons: ci.reasons,
+        rangeWidth: scoreRange.width,
+        source: 'local'
+      },
+      scoreRange: scoreRange,
+      scoreNote: '分数是「基于规则的匹配提示」，不是录用概率，也不预测面试结果。',
       verdict: E.verdictOf(overall, th),
       recommendation: data.recommendation || local.recommendation || '',
       summary: summary,
@@ -1142,7 +1349,47 @@
     vd.style.setProperty('--v', v.color);
     vd.style.background = v.soft;
     vd.style.color = v.color;
+
+    // 置信度：不只给百分比，给档位（高/中/低）与具体原因
+    var cm = r.confidenceMeta || {};
     $('conf').textContent = '置信度 ' + r.confidence + '%';
+    var lvEl = $('confLevel');
+    if (lvEl) {
+      if (cm.label) {
+        lvEl.hidden = false;
+        lvEl.textContent = cm.label;
+        lvEl.className = 'conf conf--lv is-' + (cm.tone || 'warn');
+        lvEl.title = (cm.desc || '') +
+          (cm.reasons && cm.reasons.length ? '\n导致置信度下降：\n· ' + cm.reasons.join('\n· ') : '');
+      } else {
+        lvEl.hidden = true;
+      }
+    }
+
+    // 匹配区间：单点分旁边的波动范围，证据越少越宽
+    var sr = r.scoreRange;
+    var rngEl = $('scoreRange');
+    if (rngEl) {
+      if (sr && typeof sr.low === 'number' && typeof sr.high === 'number') {
+        rngEl.hidden = false;
+        $('rangeLow').textContent = String(sr.low);
+        $('rangeHigh').textContent = String(sr.high);
+        $('rangeDesc').textContent = '±' + sr.width + ' 分 · ' +
+          (cm.level === 'high' ? '证据较齐全' : (cm.level === 'low' ? '证据不足，区间较宽' : '部分信息缺失，区间已放宽'));
+      } else {
+        rngEl.hidden = true;
+      }
+    }
+
+    var whyEl = $('confWhy');
+    if (whyEl) {
+      var reasons = (cm.reasons || []).slice(0, 4);
+      whyEl.innerHTML = reasons.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('');
+      whyEl.hidden = reasons.length === 0;
+    }
+    var noteEl = $('scoreNote');
+    if (noteEl) noteEl.textContent = r.scoreNote || '分数是「基于规则的匹配提示」，不是录用概率，也不预测面试结果。';
+
     $('rec').textContent = r.recommendation || '—';
     $('sum').textContent = r.summary || '';
 
@@ -1209,8 +1456,16 @@
       : '未提取到技能项';
     $('skillBody').innerHTML = (r.skills || []).map(function (s) {
       var t = tagMap[s.status] || tagMap.missing;
+      var lvGap = (s.jdLevel && s.resLevel && s.jdLevel - s.resLevel >= 2);
+      if (lvGap) t = ['tag--part', '层级不足'];
       var ev = s.evidence ? esc(safe(clip(s.evidence, 110))) : '<span style="color:var(--ink-3)">简历中未检索到相关关键词</span>';
-      return '<tr><td>' + esc(s.name) + '</td><td>' + ev + '</td>' +
+      // 缺失项的 note 与证据占位重复，只在手动修正过时才另起一行说明
+      if (s.note && (s.status !== 'missing' || s.manual)) {
+        ev += '<br><span class="tnote">' + esc(safe(clip(s.note, 120))) + '</span>';
+      }
+      return '<tr><td>' + esc(s.name) +
+        (s.level ? '<em class="lvtag">' + esc(s.level) + '</em>' : '') +
+        '</td><td>' + ev + '</td>' +
         '<td><span class="tag ' + t[0] + '">' + t[1] + '</span></td></tr>';
     }).join('') || '<tr><td colspan="3" style="color:var(--ink-3)">岗位未提供可比的技能要求。</td></tr>';
 
@@ -1293,6 +1548,9 @@
       unconstrainedScore: r.unconstrainedScore == null ? null : r.unconstrainedScore,
       scoreMeta: r.scoreMeta || null,
       confidence: r.confidence,
+      confidenceMeta: r.confidenceMeta || null,
+      scoreRange: r.scoreRange || null,
+      scoreNote: r.scoreNote || '',
       verdict: r.verdict,
       recommendation: r.recommendation,
       summary: r.summary,
@@ -1325,7 +1583,12 @@
       } : null,
       evidence: r.evidence || [],
       skillMatrix: (r.skills || []).map(function (s) {
-        return { name: s.name, status: s.status, evidence: s.evidence, note: s.note };
+        return {
+          name: s.name, status: s.status,
+          jdLevel: s.jdLevel || 0, resLevel: s.resLevel || 0, level: s.level || '',
+          evidence: s.evidence, note: s.note, source: s.source || '',
+          manual: !!s.manual
+        };
       }),
       generatedAt: r.generatedAt,
       skillVersion: r.skillVersion
@@ -1369,7 +1632,15 @@
     L.push('# 岗位匹配分析报告', '');
     L.push('- 岗位：' + job.jobTitle + ' @ ' + job.company);
     L.push('- 地点：' + job.location + '　薪资：' + job.salary);
-    L.push('- 匹配度：' + r.overallScore + '/100（' + (V[r.verdict] || V.moderate).label + '，置信度 ' + r.confidence + '%）');
+    L.push('- 匹配度：' + r.overallScore + '/100（' + (V[r.verdict] || V.moderate).label + '，置信度 ' + r.confidence + '%' +
+      ((r.confidenceMeta && r.confidenceMeta.label) ? '（' + r.confidenceMeta.label + '）' : '') + '）');
+    if (r.scoreRange) {
+      L.push('- 匹配区间：' + r.scoreRange.low + '–' + r.scoreRange.high + '（±' + r.scoreRange.width + ' 分）');
+    }
+    L.push('- 说明：分数是基于规则的匹配提示，不是录用概率，也不预测面试结果。');
+    if (r.confidenceMeta && r.confidenceMeta.reasons && r.confidenceMeta.reasons.length) {
+      L.push('- 置信度影响因素：' + r.confidenceMeta.reasons.join('；'));
+    }
     L.push('- 分析视角：' + ((r.perspective && r.perspective.roleLabel) || '求职者视角') + '（视角只影响建议措辞，不参与打分）');
     L.push('- 不考虑硬性条件约束的综合评分：' + (r.unconstrainedScore == null ? '无法计算（维度证据不足）' : r.unconstrainedScore + '/100') +
       '（全维度加权，未应用硬性条件封顶）');
@@ -1470,6 +1741,9 @@
       unconstrainedScore: r.unconstrainedScore == null ? null : r.unconstrainedScore,
       scoreMeta: r.scoreMeta || null,
       confidence: r.confidence,
+      confidenceMeta: r.confidenceMeta || null,
+      scoreRange: r.scoreRange || null,
+      scoreNote: r.scoreNote || '',
       verdict: r.verdict,
       recommendation: r.recommendation || '',
       summary: r.summary || '',
@@ -1489,7 +1763,12 @@
       perspective: serializePerspective(r.perspective),
       fitPoints: (r.fitPoints || []).map(function (f) { return { req: safe(f.req), ev: safe(f.ev) }; }),
       skills: (r.skills || []).map(function (x) {
-        return { name: x.name, status: x.status, evidence: safe(x.evidence || ''), note: safe(x.note || '') };
+        return {
+          name: x.name, status: x.status,
+          jdLevel: x.jdLevel || 0, resLevel: x.resLevel || 0, level: x.level || '',
+          evidence: safe(x.evidence || ''), note: safe(x.note || ''),
+          source: x.source || '', manual: !!x.manual
+        };
       }),
       evidence: (r.evidence || []).map(safe),
       meta: r.meta || {},
@@ -1681,6 +1960,10 @@
         var v = V[h.result.verdict] || V.moderate;
         var eng = (h.result.meta && h.result.meta.engine === 'api') ? 'AI 模型' : '本地引擎';
         var loc = [h.job.location, h.job.salary].filter(Boolean).join(' · ');
+        var sr = h.result.scoreRange;
+        var rangeTxt = (sr && typeof sr.low === 'number' && typeof sr.high === 'number') ? ' · ' + sr.low + '–' + sr.high : '';
+        var cmm = h.result.confidenceMeta || {};
+        var lvTxt = cmm.level === 'low' ? ' · 低置信' : '';
         return '<li><button type="button" class="histitem" data-id="' + esc(h.id) + '">' +
           '<span class="histitem__role histitem__role--' + (h.role === 'interviewer' ? 'iv' : 'cd') + '">' +
           (h.role === 'interviewer' ? '面试官' : '求职者') + '</span>' +
@@ -1694,7 +1977,7 @@
           '</span></span>' +
           '<span class="histitem__sc"><b style="color:' + v.color + '">' +
           (h.result.overallScore == null ? '—' : h.result.overallScore) +
-          '</b><em>' + v.label + '</em></span>' +
+          '</b><em>' + v.label + esc(rangeTxt) + esc(lvTxt) + '</em></span>' +
           '</button></li>';
       }).join('');
       return head + rows + '</ul></li>';
@@ -1739,10 +2022,23 @@
     out.push('</section>');
 
     // 2) 结论
+    var cm = r.confidenceMeta || {};
+    var sr = r.scoreRange;
     out.push('<section class="dsec"><h4>匹配结论</h4><div class="dscore">' +
       '<b style="color:' + v.color + '">' + (r.overallScore == null ? '—' : r.overallScore) + '</b>' +
       '<span>匹配度 / 100</span><span class="dtag" style="color:' + v.color + ';background:' + v.soft + '">' + v.label + '</span>' +
-      '<span>置信度 ' + (r.confidence == null ? '—' : r.confidence + '%') + '</span></div>');
+      '<span>置信度 ' + (r.confidence == null ? '—' : r.confidence + '%') +
+      (cm.label ? '（' + esc(cm.label) + '）' : '') + '</span></div>');
+    if (sr && typeof sr.low === 'number' && typeof sr.high === 'number') {
+      out.push('<p class="drange">匹配区间 <b>' + sr.low + '–' + sr.high + '</b>' +
+        '<span>±' + sr.width + ' 分 · ' + esc(cm.desc || '按证据完整度展开') + '</span></p>');
+    }
+    if (cm.reasons && cm.reasons.length) {
+      out.push('<ul class="bullets dconfwhy">');
+      cm.reasons.slice(0, 4).forEach(function (x) { out.push('<li>' + esc(x) + '</li>'); });
+      out.push('</ul>');
+    }
+    out.push('<p class="dhint">' + esc(r.scoreNote || '分数是「基于规则的匹配提示」，不是录用概率。') + '</p>');
     var uncWhy = r.unconstrainedScore == null
       ? (r.scoreMeta ? '各维度证据不足，不计算' : '该记录生成于旧版本，未包含此分值')
       : '全维度加权，未应用硬性条件封顶，不受硬性条件失败影响';
@@ -1906,6 +2202,21 @@
     S.perspective = h.role === 'interviewer' ? 'interviewer' : 'candidate';
     saveConfig();
     syncPerspectiveUI();
+    // 若该记录用了手动修正的解析字段，一并带回，保证载入后重算口径一致
+    var ov = h.result && h.result.meta && h.result.meta.overrides;
+    syncParsed(true);
+    if (ov && typeof ov === 'object') {
+      if (ov.years != null) { S.prs.years = String(ov.years); S.prsTouched.years = true; }
+      if (ov.edu) { S.prs.edu = ov.edu; S.prsTouched.edu = true; }
+      if (ov.city) { S.prs.city = ov.city; S.prsTouched.city = true; }
+      if (Array.isArray(ov.skills)) S.prs.add = ov.skills.slice();
+      if (Array.isArray(ov.skillsOff)) S.prs.off = ov.skillsOff.slice();
+      $('prsYears').value = S.prs.years;
+      $('prsEdu').value = EDU_OPTS.indexOf(S.prs.edu) === -1 ? '' : S.prs.edu;
+      $('prsCity').value = S.prs.city;
+      renderPrsSkills();
+      renderPrsNote();
+    }
     updateCounts();
     closeHist();
     var target = $('jobTitle');
@@ -2028,6 +2339,10 @@
     S.histWarn = '';
     S.engine = 'local';
     S.prefs = { city: '', salary: '' };
+    S.prs = { years: '', edu: '', city: '', off: [], add: [] };
+    S.prsTouched = { years: false, edu: false, city: false };
+    S.prsAuto = null;
+    if ($('parsedBox')) $('parsedBox').hidden = true;
     $$('input[name=engine]').forEach(function (r) { r.checked = r.value === 'local'; });
     $('apiNoKey').checked = false;
     $('apiKey').disabled = false;

@@ -54,6 +54,7 @@
     <ul class="hero__pts">
       <li><b>双视角</b>求职者看投递与改简历，面试官看胜任度与提问</li>
       <li><b>证据驱动</b>每个结论都回指简历原文片段</li>
+      <li><b>区间而非单点</b>给出匹配区间与置信度，信息不足会明确提示</li>
       <li><b>隐私优先</b>敏感字段默认脱敏，密钥仅存于内存</li>
       <li><b>双引擎</b>本地规则引擎可离线，或接入你自己的模型</li>
     </ul>
@@ -120,6 +121,50 @@
         </div>
         <pre id="resumePreview" class="preview" tabindex="0" aria-label="简历内容预览（已脱敏）"></pre>
         <p class="privacy__note">默认隐藏手机号、邮箱、证件号、详细住址等信息；显示原文仅作用于当前页面，不会写入存储。</p>
+      </div>
+
+      <!-- 简历解析结果：可编辑，改完点「应用并重新计算」 -->
+      <div class="parsed" id="parsedBox" hidden>
+        <div class="parsed__head">
+          <h3>简历解析结果 <em>可编辑</em></h3>
+          <p>规则引擎从简历里读到的关键字段。改完后点「应用并重新计算」，会用你确认的值重跑一次分析；简历原文不会被修改。</p>
+        </div>
+        <div class="fields fields--tight">
+          <div class="field">
+            <label for="prsYears">工作年限（年）</label>
+            <input id="prsYears" type="number" min="0" max="50" step="0.5" inputmode="decimal" placeholder="未识别">
+          </div>
+          <div class="field">
+            <label for="prsEdu">最高学历</label>
+            <select id="prsEdu">
+              <option value="">自动解析</option>
+              <option value="大专">大专</option>
+              <option value="本科">本科</option>
+              <option value="硕士">硕士</option>
+              <option value="博士">博士</option>
+              <option value="未识别">未识别</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="prsCity">现居 / 期望城市</label>
+            <input id="prsCity" type="text" placeholder="如：深圳" autocomplete="off">
+          </div>
+        </div>
+        <div class="field field--grow">
+          <label for="prsSkillAdd">技能 <span class="labelnote">点 × 移除，也可手动补充</span></label>
+          <div class="chips" id="prsSkills"></div>
+          <div class="chips__add">
+            <input id="prsSkillAdd" type="text" placeholder="补充技能，如：S&OP / PMP / Data Analytics" autocomplete="off">
+            <button type="button" class="btn btn--ghost btn--sm" id="btnPrsAdd">添加</button>
+          </div>
+        </div>
+        <div class="parsed__foot">
+          <p class="parsed__note" id="prsNote"></p>
+          <div class="parsed__acts">
+            <button type="button" class="btn btn--quiet btn--sm" id="btnPrsReset">恢复自动解析</button>
+            <button type="button" class="btn btn--ghost btn--sm" id="btnPrsApply">应用并重新计算</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -380,9 +425,17 @@
         <div class="vrow">
           <span class="verdict" id="verdict">—</span>
           <span class="conf" id="conf">置信度 —</span>
+          <span class="conf conf--lv" id="confLevel" hidden>—</span>
         </div>
         <p class="rec" id="rec">—</p>
         <p class="sum" id="sum"></p>
+        <div class="rangebar" id="scoreRange" hidden>
+          <span class="rangebar__k">匹配区间</span>
+          <b id="rangeLow">—</b><span class="rangebar__sep" aria-hidden="true">–</span><b id="rangeHigh">—</b>
+          <span class="rangebar__d" id="rangeDesc"></span>
+        </div>
+        <ul class="confwhy" id="confWhy" hidden></ul>
+        <p class="scorenote" id="scoreNote">分数是「基于规则的匹配提示」，不是录用概率，也不预测面试结果。</p>
         <div class="scorealt" id="scoreAlt">
           <span class="scorealt__k">不考虑硬性条件约束的综合评分</span>
           <b class="scorealt__n" id="scoreAltNum">—</b>
@@ -466,7 +519,7 @@
     <ul id="histList" class="histlist"></ul>
   </section>
 
-  <p class="disclaimer" id="disclaimer" hidden>结果由规则引擎或所配置模型生成，仅作为投递决策参考。请自行核实公司信息与岗位真实性；不要在简历中保留不必要的敏感信息。</p>
+  <p class="disclaimer" id="disclaimer" hidden>结果由规则引擎或所配置模型生成，仅作为投递决策参考。匹配评分是基于规则的匹配提示，不是录用概率；请结合匹配区间与置信度一起看。请自行核实公司信息与岗位真实性；不要在简历中保留不必要的敏感信息。</p>
 </main>
 
 <dialog id="histDlg" class="dlg" aria-labelledby="histDlgTitle">
@@ -487,7 +540,8 @@
 <footer class="foot">
   <div class="wrap">
     <p>OfferFit · 纯前端应用，不包含任何后端服务与埋点。解析库已本地打包，可离线使用。</p>
-    <p class="foot__dim">分析规则参考 job-fit 契约（v1.3.0）：技术 30 / 经验 25 / 协作 15 / 方向 30，硬性条件不计入加权；任一硬性条件未通过时匹配度以 44 分为上限（只降不升）。另给出「不考虑硬性条件约束的综合评分」：同一套全维度加权、不施加封顶。求职者 / 面试官视角只改变建议的组织方式，不影响任何分数。</p>
+    <p class="foot__dim">分析规则参考 job-fit 契约（v1.4.0）：技术 30 / 经验 25 / 协作 15 / 方向 30，硬性条件不计入加权；任一硬性条件未通过时匹配度以 44 分为上限（只降不升）。另给出「不考虑硬性条件约束的综合评分」：同一套全维度加权、不施加封顶。求职者 / 面试官视角只改变建议的组织方式，不影响任何分数。</p>
+    <p class="foot__rule"><b>匹配评分应理解为「基于规则的匹配提示」，而非招聘结果预测。</b>它只反映简历文本与 JD 字面要求的契合程度，不衡量真实能力、不预测面试通过率、更不代表录用概率；信息缺失时请以「匹配区间 + 置信度」为准，并自行核实公司与岗位信息。</p>
   </div>
 </footer>
 
