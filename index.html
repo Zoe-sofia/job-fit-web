@@ -431,19 +431,34 @@
         </div>
         <p class="rec" id="rec">—</p>
         <p class="sum" id="sum"></p>
-        <div class="rangebar" id="scoreRange" hidden>
-          <span class="rangebar__k">匹配区间</span>
-          <b id="rangeLow">—</b><span class="rangebar__sep" aria-hidden="true">–</span><b id="rangeHigh">—</b>
-          <span class="rangebar__d" id="rangeDesc"></span>
+
+        <!-- 双读数：匹配区间 + 不封顶综合分，两栏等宽，只有一个时自动占满 -->
+        <div class="metrics">
+          <div class="metric" id="scoreRange" hidden>
+            <span class="metric__k">匹配区间</span>
+            <span class="metric__n"><b id="rangeLow">—</b><span class="metric__sep" aria-hidden="true">–</span><b id="rangeHigh">—</b></span>
+            <span class="metric__note" id="rangeDesc"></span>
+          </div>
+          <div class="metric" id="scoreAlt">
+            <span class="metric__k">综合评分（不封顶）</span>
+            <span class="metric__n"><b class="metric__num" id="scoreAltNum">—</b></span>
+            <span class="metric__note" id="scoreAltDesc">全维度加权，不含硬性门槛</span>
+          </div>
         </div>
-        <ul class="confwhy" id="confWhy" hidden></ul>
-        <p class="scorenote" id="scoreNote">分数是「基于规则的匹配提示」，不是录用概率，也不预测面试结果。</p>
-        <div class="scorealt" id="scoreAlt">
-          <span class="scorealt__k">不考虑硬性条件约束的综合评分</span>
-          <b class="scorealt__n" id="scoreAltNum">—</b>
-          <span class="scorealt__d" id="scoreAltDesc">全维度加权，未应用硬性条件封顶</span>
+
+        <div class="whyblock" id="whyBlock" hidden>
+          <p class="whyblock__k">区间与置信度的依据</p>
+          <ul class="confwhy" id="confWhy"></ul>
         </div>
-        <div class="kpis" id="kpis"></div>
+        <div class="whyblock" id="gapBlock" hidden>
+          <p class="whyblock__k">主要差距</p>
+          <div class="gapskills" id="gapSkills"></div>
+        </div>
+
+        <p class="resline">
+          <span id="scoreNote">分数是「基于规则的匹配提示」，不是录用概率，也不预测面试结果。</span>
+          <span class="resline__meta" id="kpis"></span>
+        </p>
       </div>
     </div>
     <p class="resnote" id="resNote" hidden></p>

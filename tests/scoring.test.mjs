@@ -88,14 +88,24 @@ test('匹配区间包含单点分，且信息不足时区间更宽、置信度�
   assert.ok(thin.confidenceMeta.reasons.length > 0, '低置信度必须给出具体原因');
 });
 
-test('结论文案明确「规则匹配提示 ≠ 录用概率」', () => {
+test('免责只落在一处：summary 只写依据，数字由界面渲染', () => {
   const E = load();
   const r = E.analyze({ job: FULL_JOB, resume: FULL_RESUME, prefs: { city: '深圳', salary: '30K' }, config: CFG });
   assert.match(r.scoreNote, /规则/);
   assert.match(r.scoreNote, /不是录用概率/);
-  assert.match(r.summary, /基于规则的匹配提示/);
-  assert.match(r.summary, /不是录用概率/);
-  assert.match(r.summary, /匹配区间/);
+  assert.match(r.scoreNote, /不预测面试结果/);
+
+  // summary 不再复述分数 / 区间 / 置信度 / 封顶，也不再带免责句
+  assert.doesNotMatch(r.summary, /基于规则的匹配提示/);
+  assert.doesNotMatch(r.summary, /不是录用概率/);
+  assert.doesNotMatch(r.summary, /匹配区间/);
+  assert.doesNotMatch(r.summary, /置信度/);
+  assert.doesNotMatch(r.summary, /封顶/);
+  assert.doesNotMatch(r.summary, new RegExp(String(r.overallScore) + '\\s*分'));
+
+  // 最多两句，避免一段长文
+  const sentences = r.summary.split(/[。！？]/).filter((s) => s.trim());
+  assert.ok(sentences.length <= 2, `summary 应不超过两句：${r.summary}`);
 });
 
 test('硬性条件封顶时，区间上界不超过 44', () => {

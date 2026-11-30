@@ -1085,14 +1085,12 @@ window.OfferFitEngine = (function () {
       headline = '当前简历与岗位要求差距较大，建议先补核心能力，或换一个方向更接近的岗位。';
     }
 
-    var summary = '匹配度 ' + c.overall + ' 分，匹配区间 ' + (c.rangeText || c.overall) +
-      '（' + (c.confLabel || '置信度') + ' ' + c.confidence + '%）。' +
-      (failLabels.length
-        ? '硬性条件「' + joinedOr(failLabels) + '」未通过，按规则以 ' + HARD_FAIL_SCORE + ' 分为上限。'
-        : '硬性条件未触发封顶。') +
-      (c.total ? '技能覆盖 ' + Math.round(c.coverage * 100) + '%（' + c.matched + '/' + c.total + ' 项要求）。' : '') +
-      (c.unconstrained != null ? '不考虑硬性条件约束时综合 ' + c.unconstrained + ' 分。' : '') +
-      '这是简历与 JD 的字面契合度，不等于录用概率。';
+    // 视角摘要只说「先做什么」，门槛/缺口的具体名字已在 headline 与下方清单里，不重复
+    var summary = failLabels.length
+      ? '先解决这个门槛，再谈措辞优化；下面按改动收益从大到小排列。'
+      : (topMissing.length
+        ? '缺口集中在「' + topMissing.slice(0, 2).join('」「') + '」，补它们的证据比改措辞更有效；下面按收益从大到小排列。'
+        : '核心要求已覆盖，重点是把成果写具体；下面按收益从大到小排列。');
 
     return {
       role: 'candidate',
@@ -1228,14 +1226,8 @@ window.OfferFitEngine = (function () {
       (c.confLabel || '置信度') + ' ' + c.confidence + '%），' +
       strongest + '，' + biggest + '。';
 
-    var hcPass = c.hcs.filter(function (h) { return h.status === 'pass'; }).length;
-    var summary = '技术维度 ' + (c.techScore != null ? c.techScore + ' 分' : '证据不足') +
-      '，经验维度 ' + (c.expScore != null ? c.expScore + ' 分' : '证据不足') +
-      (c.total ? '，技能覆盖 ' + Math.round(c.coverage * 100) + '%' : '') + '。' +
-      '硬性条件 ' + hcPass + ' 项通过' +
-      (c.failed.length ? '、' + c.failed.length + ' 项未通过' : '') +
-      (c.flagged.length ? '、' + c.flagged.length + ' 项待确认' : '') + '。' +
-      '建议按下方问题清单做一轮结构化面试，再决定是否推进。';
+    // 维度分与硬性条件在上方读数与维度面板里，这里不再复述，只说明清单怎么用
+    var summary = '分数与门槛判定见上方读数与维度面板；这里按「先验证什么、再决定是否推进」排列，每个问题都附观察点。';
 
     return {
       role: 'interviewer',
@@ -1541,8 +1533,7 @@ window.OfferFitEngine = (function () {
     var rec;
     if (role === 'interviewer') {
       if (failed.length) {
-        rec = '谨慎推进：' + failLabelText + '未通过硬性门槛，匹配度按规则以 ' + HARD_FAIL_SCORE +
-          ' 分为上限；如岗位可放宽，建议先电话确认再安排面试。';
+        rec = '谨慎推进：' + failLabelText + '未通过硬性门槛，匹配度已按规则封顶；如岗位可放宽，建议先电话确认再安排面试。';
       } else if (verdict === 'strong') {
         rec = '建议进入面试：核心要求覆盖良好，面试重点放在项目深度与结果核验上。';
       } else if (verdict === 'good') {
@@ -1554,7 +1545,7 @@ window.OfferFitEngine = (function () {
       }
     } else if (failed.length) {
       rec = '暂不建议优先投递：' + failLabelText +
-        '未通过硬性条件，匹配度按规则以 ' + HARD_FAIL_SCORE + ' 分为上限。';
+        '未通过硬性条件，匹配度已按规则封顶。';
     } else if (verdict === 'strong') {
       rec = '建议优先投递：核心要求覆盖良好，简历可直接投递，仅需微调关键词。';
     } else if (verdict === 'good') {
@@ -1565,18 +1556,19 @@ window.OfferFitEngine = (function () {
       rec = '暂不建议投递：与岗位核心要求差距较大，投入产出比偏低。';
     }
 
+    /* --- 摘要：只写判断依据，最多两句；分数、区间、置信度、封顶值由界面单独渲染 --- */
     var sumParts = [];
-    if (total) sumParts.push('技能覆盖 ' + Math.round(coverage * 100) + '%（' + matched + ' 项有实践 / 共 ' + total + ' 项要求）');
-    if (ry.years != null) sumParts.push('经验约 ' + ry.years + ' 年');
-    if (jdYears) sumParts.push('岗位要求 ' + (jdYears.raw || jdYears.min + ' 年以上'));
-    if (failed.length) sumParts.push('硬性条件未通过：' + failed.map(function (f) { return f.label; }).join('、') + '（匹配度封顶 ' + HARD_FAIL_SCORE + ' 分）');
-    else if (flagged.length) sumParts.push('需确认：' + flagged.map(function (f) { return f.label; }).join('、'));
-    var summary = '与「' + (job.company || '目标公司') + ' · ' + (job.jobTitle || '目标岗位') + '」的匹配度为 ' + overall +
-      ' 分，匹配区间 ' + rangeText + '（' + ci.label + ' ' + confidence + '%）。' + sumParts.join('；') + '。';
-    if (unconstrained.score != null) {
-      summary += '不考虑硬性条件约束时，全维度加权的综合评分为 ' + unconstrained.score + ' 分。';
+    if (total) sumParts.push('岗位列出的 ' + total + ' 项技能中 ' + matched + ' 项能找到实践证据');
+    if (ry.years != null) {
+      sumParts.push(jdYears
+        ? '相关经验约 ' + ry.years + ' 年，岗位要求 ' + (jdYears.raw || jdYears.min + ' 年以上')
+        : '相关经验约 ' + ry.years + ' 年');
     }
-    summary += '该分数是基于规则的匹配提示，不是录用概率。';
+    if (failed.length) sumParts.push('主要卡在' + failLabelText + '这一硬性门槛上');
+    else if (flagged.length) sumParts.push('需确认：' + flagged.map(function (f) { return f.label; }).join('、'));
+    var summary = sumParts.length
+      ? sumParts.join('；') + '。'
+      : '简历与该岗位的可比信息不足，结论仅供参考。';
 
     /* --- 优势 / 缺口 --- */
     var strengths = [];
@@ -1827,7 +1819,9 @@ window.OfferFitEngine = (function () {
       'scoreRange 为匹配区间：以 overallScore 为中心、按证据完整度向两侧展开（证据不足时更宽），low ≤ overallScore ≤ high；' +
       '硬性条件封顶时 high 不得超过 ' + HARD_FAIL_SCORE + '。',
       'confidenceMeta.level：≥82 为 high，≥58 为 medium，其余为 low；reasons 用中文列出导致置信度下降的具体原因（最多 4 条，没有则为空数组）。',
-      'summary 必须点明「这是基于规则的匹配提示，不是录用概率」；不要用「录用概率」「通过率」这类表述。',
+      'summary 用 1–2 句、60 字内说明判断依据（技能证据、经验年限、硬性门槛），' +
+      '不要出现任何分数、匹配区间、置信度百分比或封顶值，也不要写免责句——这些由界面单独展示，重复会互相打架。' +
+      '不得使用「录用概率」「通过率」「录用机会」这类表述。',
       'unconstrainedScore 为「不考虑硬性条件约束的综合评分」：与 overallScore 使用同一套全维度加权计算，' +
       '只是不施加硬性门槛封顶，因此任何硬性条件 fail 都不得影响该分值；没有任何维度可评分时输出 null。',
       '判定阈值：strong ≥ ' + th.strong + '，good ≥ ' + th.good + '，moderate ≥ ' + th.moderate + '，更低为 weak/poor。',

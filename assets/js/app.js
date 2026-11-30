@@ -1285,6 +1285,30 @@
     return out;
   }
 
+  /* 模型生成的 summary 长度不可控，且习惯复述分数、区间、封顶值与免责句，
+     而这些界面已单独渲染。这里做确定性收口：丢掉复述句，最多留 2 句，不改写事实。 */
+  var SUMMARY_CLICHE = /不是录用概率|不预测面试|基于规则的匹配提示|匹配区间|置信度|封顶|综合评分为|匹配度为\s*\d/;
+  function tidySummary(text) {
+    var raw = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!raw) return '';
+    var sents = [], buf = '';
+    for (var i = 0; i < raw.length; i++) {
+      var ch = raw.charAt(i);
+      buf += ch;
+      if (ch === '。' || ch === '！' || ch === '？') { sents.push(buf.trim()); buf = ''; }
+    }
+    if (buf.trim()) sents.push(buf.trim());
+    var kept = [];
+    for (var j = 0; j < sents.length && kept.length < 2; j++) {
+      if (SUMMARY_CLICHE.test(sents[j])) continue;
+      kept.push(sents[j]);
+    }
+    var out = kept.join('');
+    if (!out) return '';
+    if (out.length > 118) out = out.slice(0, 116).replace(/[，、；：]$/, '') + '…';
+    return out;
+  }
+
   function normalizeApiResult(data, local, job, cfg) {
     var dims = (data.dimensions || []).map(function (d, i) {
       var key = ['technical', 'experience', 'behavior', 'career'].indexOf(d.key) !== -1 ? d.key
@@ -1309,10 +1333,7 @@
     var unc = E.unconstrainedOf(dims);
     var base = unc.score != null ? unc.score : Math.round(E.clampScore(data.overallScore));
     var overall = hardFails.length ? Math.min(base, E.HARD_FAIL_SCORE) : base;
-    var summary = data.summary || '';
-    if (unc.score != null && summary.indexOf('不考虑硬性条件') === -1) {
-      summary += (summary ? ' ' : '') + '不考虑硬性条件约束时，全维度加权的综合评分为 ' + unc.score + ' 分。';
-    }
+    var summary = tidySummary(data.summary) || tidySummary(local.summary) || '';
 
     // 置信度与匹配区间一律按本地事实重算：模型的自评不参与，避免「模型说很确定」就变高
     var lm = local.meta || {};
@@ -1445,23 +1466,26 @@
     vd.style.background = v.soft;
     vd.style.color = v.color;
 
-    // 置信度：不只给百分比，给档位（高/中/低）与具体原因
+    // 置信度：百分比与档位合并成一枚徽章（原来两个徽章说同一件事）
     var cm = r.confidenceMeta || {};
-    $('conf').textContent = '置信度 ' + r.confidence + '%';
+    var confEl = $('conf');
     var lvEl = $('confLevel');
-    if (lvEl) {
-      if (cm.label) {
-        lvEl.hidden = false;
-        lvEl.textContent = cm.label;
-        lvEl.className = 'conf conf--lv is-' + (cm.tone || 'warn');
-        lvEl.title = (cm.desc || '') +
-          (cm.reasons && cm.reasons.length ? '\n导致置信度下降：\n· ' + cm.reasons.join('\n· ') : '');
-      } else {
-        lvEl.hidden = true;
+    if (lvEl && cm.label) {
+      confEl.hidden = true;
+      lvEl.hidden = false;
+      lvEl.textContent = cm.label + (r.confidence != null ? ' · ' + r.confidence + '%' : '');
+      lvEl.className = 'conf conf--lv is-' + (cm.tone || 'warn');
+      lvEl.title = (cm.desc || '') +
+        (cm.reasons && cm.reasons.length ? '\n导致置信度下降：\n· ' + cm.reasons.join('\n· ') : '');
+    } else {
+      if (confEl) {
+        confEl.hidden = false;
+        confEl.textContent = '置信度 ' + (r.confidence != null ? r.confidence + '%' : '—');
       }
+      if (lvEl) lvEl.hidden = true;
     }
 
-    // 匹配区间：单点分旁边的波动范围，证据越少越宽
+    // 匹配区间与不封顶综合分并列成两张读数卡：数字只在这里出现，正文不再复述
     var sr = r.scoreRange;
     var rngEl = $('scoreRange');
     if (rngEl) {
@@ -1470,17 +1494,17 @@
         $('rangeLow').textContent = String(sr.low);
         $('rangeHigh').textContent = String(sr.high);
         $('rangeDesc').textContent = '±' + sr.width + ' 分 · ' +
-          (cm.level === 'high' ? '证据较齐全' : (cm.level === 'low' ? '证据不足，区间较宽' : '部分信息缺失，区间已放宽'));
+          (cm.level === 'high' ? '证据较齐全' : (cm.level === 'low' ? '证据不足，区间偏宽' : '部分信息缺失'));
       } else {
         rngEl.hidden = true;
       }
     }
 
-    var whyEl = $('confWhy');
-    if (whyEl) {
+    var whyBox = $('whyBlock');
+    if (whyBox) {
       var reasons = (cm.reasons || []).slice(0, 4);
-      whyEl.innerHTML = reasons.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('');
-      whyEl.hidden = reasons.length === 0;
+      $('confWhy').innerHTML = reasons.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('');
+      whyBox.hidden = reasons.length === 0;
     }
     var noteEl = $('scoreNote');
     if (noteEl) noteEl.textContent = r.scoreNote || '分数是「基于规则的匹配提示」，不是录用概率，也不预测面试结果。';
@@ -1491,28 +1515,44 @@
     // 双评分：主分数可能被硬性条件封顶，副分数是同一套加权但不封顶的值
     var sm = r.scoreMeta || {};
     var unc = r.unconstrainedScore;
+    var altEl = $('scoreAlt');
     var uncN = $('scoreAltNum'), uncD = $('scoreAltDesc');
-    var capNote = sm.hardCapApplied ? '；主匹配度已按 44 分上限封顶' : '';
+    var capNote = sm.hardCapApplied ? ' · 主分已封顶' : '';
+    // 未触发封顶时两个数必然相同，第二张卡只是重复主分，直接收起
+    if (altEl) altEl.hidden = (unc != null && unc === r.overallScore);
+    var metEl = document.querySelector('.metrics');
+    if (metEl) metEl.classList.toggle('metrics--single', !!(altEl && altEl.hidden));
     if (unc == null) {
       uncN.textContent = '—';
-      uncN.className = 'scorealt__n is-null';
-      uncD.textContent = '各维度均缺乏可比证据，暂不计算该分值' + capNote;
+      uncN.className = 'metric__num is-null';
+      uncD.textContent = '缺乏可比证据，暂不计算' + capNote;
     } else {
       uncN.textContent = String(unc);
-      uncN.className = 'scorealt__n';
+      uncN.className = 'metric__num';
       uncN.style.color = unc >= 75 ? 'var(--green)' : unc >= 60 ? 'var(--brand)' : unc >= 45 ? 'var(--amber)' : 'var(--orange)';
-      uncD.textContent = '全维度加权，未应用硬性条件封顶' + capNote;
+      uncD.textContent = '全维度加权，不含硬性门槛' + capNote;
     }
 
     var m = r.meta || {};
-    var kpis = [];
-    if (m.skillTotal) kpis.push('技能覆盖 <b>' + (m.skillCoverage || 0) + '%</b>（' + m.skillMatched + ' 项有实践）');
-    if (m.years != null) kpis.push('经验 <b>' + m.years + '</b> 年');
-    var hcPass = r.hardConstraints.filter(function (h) { return h.status === 'pass'; }).length;
-    var hcFail = r.hardConstraints.filter(function (h) { return h.status === 'fail'; }).length;
-    kpis.push('硬性条件 <b>' + hcPass + '</b> 通过' + (hcFail ? ' / <b>' + hcFail + '</b> 未通过' : ''));
-    kpis.push('引擎 <b>' + (m.engine === 'api' ? 'AI 模型' : '本地规则') + '</b>' + (m.masked ? ' · 已脱敏' : ''));
-    $('kpis').innerHTML = kpis.map(function (k) { return '<span class="kpi">' + k + '</span>'; }).join('');
+    // 底部只保留无法从上方推出的元信息；技能覆盖 / 经验 / 硬性条件已在读数卡与依据区出现
+    $('kpis').innerHTML = '引擎 <b>' + (m.engine === 'api' ? 'AI 模型' : '本地规则') + '</b>' + (m.masked ? ' · 已脱敏' : '');
+
+    // 主要差距：硬性门槛未通过项在前，其余用缺技能补齐，明细仍在下方技能矩阵
+    var gapBox = $('gapBlock');
+    if (gapBox) {
+      var gapNames = [];
+      (r.hardConstraints || []).forEach(function (h) {
+        if (h.status === 'fail' && gapNames.indexOf(h.label) === -1) gapNames.push(h.label);
+      });
+      gapNames = gapNames.slice(0, 2);
+      (r.skills || []).forEach(function (s) {
+        if (gapNames.length >= 4) return;
+        if (s.status !== 'missing' && s.status !== 'partial') return;
+        if (gapNames.indexOf(s.name) === -1) gapNames.push(s.name);
+      });
+      $('gapSkills').innerHTML = gapNames.map(function (n) { return '<span class="gapskill">' + esc(n) + '</span>'; }).join('');
+      gapBox.hidden = gapNames.length === 0;
+    }
 
     // 维度
     $('dimList').innerHTML = r.dimensions.map(function (d) {

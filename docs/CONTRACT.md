@@ -159,6 +159,27 @@ high = min(100, overallScore + width)
 
 任何展示分数的地方（结果区、记录详情、Markdown 报告、Excel 导出、页脚）都必须能看出：**这是基于规则的匹配提示，不是录用概率，也不预测面试结果**（`scoreNote` 字段 + 页脚固定说明 + 结果区常驻一行）。
 
+### 6.4 结果区的信息层级（渲染契约）
+
+分数、区间、置信度、封顶这四件事各有归属，**同一事实只在一个位置出现**。渲染层按四层排布：
+
+| 层 | 回答的问题 | 承载元素 | 数据来源 |
+|---|---|---|---|
+| L1 结论 | 能不能投 | 档位徽章 + `recommendation` 一句话 | `verdict` / `recommendation` |
+| L2 读数 | 多少分、有多准 | 环形单点分；「匹配区间」与「综合评分（不封顶）」两张等宽读数卡 | `overallScore` / `scoreRange` / `unconstrainedScore` |
+| L3 依据 | 为什么这样、差在哪 | 「区间与置信度的依据」列表（`confidenceMeta.reasons`）+「主要差距」标签（硬性未通过项在前，缺技能补齐，最多 4 个） | `confidenceMeta` / `hardConstraints` / `skills` |
+| L4 口径 | 这些数的性质与来源 | 一行脚注：`scoreNote` + 引擎/脱敏 | `scoreNote` / `meta.engine` |
+
+由此产生的硬约束：
+
+1. `summary` **不复述**分数、匹配区间、置信度百分比、封顶值与免责句，只写 1–2 句判断依据；上述数字一律由 L2 渲染。
+2. 免责句只出现在 L4 与页脚，不得在 `summary`、`recommendation`、`confidenceMeta.desc` 中重复。
+3. `unconstrainedScore` 与 `overallScore` 相等（未触发封顶）时，第二张读数卡收起，不重复展示同一个数字；只剩一张卡时改为一行式读数条。
+4. 徽章只留一枚置信度标签，形如「中置信度 · 58%」；不再并列「置信度 58%」与「中置信度」两个徽章。
+5. AI 模式拿到模型返回的 `summary` 后按上述规则做确定性收口（丢复述句、最多两句、超长截断），不使用模型的分数自评。
+
+这些是**渲染约束**，不改变任何评分。
+
 ## 七、输出结构
 
 ```json
@@ -172,7 +193,7 @@ high = min(100, overallScore + width)
   "scoreNote": "分数是「基于规则的匹配提示」，不是录用概率，也不预测面试结果。",
   "verdict": "moderate",
   "recommendation": "一句话结论",
-  "summary": "结构化摘要，含封顶说明",
+  "summary": "1–2 句判断依据（不含分数 / 区间 / 置信度 / 封顶值）",
   "dimensions": [{ "key": "technical", "label": "技术技能", "score": 62, "weight": 30, "note": "…", "evidence": ["…"] }],
   "hardConstraints": [{ "key": "location", "label": "工作地点", "status": "fail", "detail": "…" }],
   "strengths": ["…"],
@@ -186,7 +207,7 @@ high = min(100, overallScore + width)
     "roleLabel": "求职者视角",
     "badge": { "tone": "good", "label": "补强后投递" },
     "headline": "一句话定位（含核心矛盾）",
-    "summary": "2–3 句依据说明",
+    "summary": "1 句：先做什么（不复述分数）",
     "sections": [
       { "key": "advantages", "title": "匹配优势", "hint": "…", "items": [{ "text": "…", "tag": "强证据", "note": "…" }] }
     ]
@@ -216,7 +237,7 @@ AI 模式额外要求：模型只负责 `summary` / `strengths` / `gaps` / `risk
 | `role` / `roleLabel` | 视角标识与中文名；缺省按 `candidate` 处理 |
 | `badge.tone` / `badge.label` | 一句话档位。求职者：优先投递 / 补强后投递 / 谨慎投递 / 暂缓投递 / 先解决门槛；面试官：推荐进入面试 / 可以进入面试 / 需重点验证 / 不建议推进 / 门槛不符，慎推进 |
 | `headline` | 一句话点明核心矛盾或结论 |
-| `summary` | 2–3 句依据，必须与分数、硬性条件一致 |
+| `summary` | 1 句说明「先做什么」，与分数、硬性条件一致；不复述分数与门槛名称（`headline` 已给出） |
 | `sections[].items[]` | `text` 结论或问题，`tag` 短标签，`note` 观察点 / 可执行动作 |
 
 硬约束：
