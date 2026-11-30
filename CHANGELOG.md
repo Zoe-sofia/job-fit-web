@@ -2,6 +2,16 @@
 
 版本号规则：口径不兼容（分数含义变化）升 minor，其余升 patch。契约版本见 [docs/CONTRACT.md](docs/CONTRACT.md)。
 
+## 1.4.2 — 2026-11-30
+
+结果区两组并排面板改成等宽，修掉「一张卡宽、一张卡窄」的观感。
+
+**问题**：`.panelgrid` 用的是 `minmax(0,1.15fr) minmax(0,1fr)`，左栏比右栏宽 15%，在「维度评分 / 硬性条件」「经验契合点 / 能力缺口」两处都表现为明显的一大一小；窄一点的窗口里右栏被压到 466px 左右，证据文字挤成三四行。
+
+**修复**：改用 `repeat(2, minmax(0,1fr))`，两栏各占一半；保留 `align-items:stretch` 让同一行卡片底边对齐，加 `align-content:start` 避免行高被内容反向拉伸；`.panel` 补 `overflow-wrap:break-word`，长英文串（如 `OTD/BO/Long tail`、URL）不会再撑破卡片。
+
+**验证**：1280 / 1100 / 1081 三个宽度下两栏实测均为 558 / 511 / 501px 且左右相等，`top`、`bottom` 完全一致；卡片内 `scrollWidth == clientWidth`（无内容溢出）；1080px 及以下仍按原规则堆成单列；1440→390 全宽度 `documentElement.scrollWidth == clientWidth`，没有横向滚动。
+
 ## 1.4.1 — 2026-11-30
 
 修两个「看着像页面坏了」的问题：API Key 填错后改不动、页脚那句免责说明像块独立卡片。契约口径与记录结构都没变（仍是 `job-fit@1.4.0` / `offerfit.records/1`），所以只升 patch。
