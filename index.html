@@ -310,11 +310,13 @@
         <div class="field">
           <label for="apiKey">API Key <span class="req" id="keyReq">*</span></label>
           <div class="keywrap">
-            <input id="apiKey" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore aria-describedby="keyNote err-apiKey">
+            <input id="apiKey" type="password" placeholder="sk-…" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore aria-describedby="keyNote keySkipNote err-apiKey">
             <button type="button" class="btn btn--tiny" id="btnToggleKey" aria-pressed="false" aria-label="显示密钥">显示</button>
+            <button type="button" class="btn btn--tiny" id="btnClearKey" aria-label="清空密钥">清除</button>
           </div>
-          <p class="hint" id="keyNote">仅保存在当前页面的内存变量中：不写入 localStorage / sessionStorage，不进入日志，不随分析结果输出。</p>
+          <p class="hint" id="keyNote">仅保存在当前页面的内存变量中：不写入 localStorage / sessionStorage，不进入日志，不随分析结果输出；刷新或关闭页面后需重新输入。填错了直接改或点「清除」重填即可。</p>
           <label class="check check--sm"><input type="checkbox" id="apiNoKey"><span>该接口无需密钥（如本地 Ollama）</span></label>
+          <p class="hint hint--warn" id="keySkipNote" hidden>已勾选「无需密钥」：本次请求不会带上 Authorization 头，绝大多数云接口会因此返回 401。要使用密钥，直接在上面的输入框里输入或粘贴即可，会自动取消勾选。</p>
           <p class="err" id="err-apiKey" hidden></p>
         </div>
         <div class="apibox__foot">
@@ -541,7 +543,7 @@
   <div class="wrap">
     <p>OfferFit · 纯前端应用，不包含任何后端服务与埋点。解析库已本地打包，可离线使用。</p>
     <p class="foot__dim">分析规则参考 job-fit 契约（v1.4.0）：技术 30 / 经验 25 / 协作 15 / 方向 30，硬性条件不计入加权；任一硬性条件未通过时匹配度以 44 分为上限（只降不升）。另给出「不考虑硬性条件约束的综合评分」：同一套全维度加权、不施加封顶。求职者 / 面试官视角只改变建议的组织方式，不影响任何分数。</p>
-    <p class="foot__rule"><b>匹配评分应理解为「基于规则的匹配提示」，而非招聘结果预测。</b>它只反映简历文本与 JD 字面要求的契合程度，不衡量真实能力、不预测面试通过率、更不代表录用概率；信息缺失时请以「匹配区间 + 置信度」为准，并自行核实公司与岗位信息。</p>
+    <p class="foot__dim">匹配评分应理解为「基于规则的匹配提示」，而非招聘结果预测。它只反映简历文本与 JD 字面要求的契合程度，不衡量真实能力、不预测面试通过率、更不代表录用概率；信息缺失时请以「匹配区间 + 置信度」为准，并自行核实公司与岗位信息。</p>
   </div>
 </footer>
 

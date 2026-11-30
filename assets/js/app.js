@@ -31,6 +31,7 @@
     shield: true,
     engine: 'local',
     apiKey: '',
+    keyTouched: false,
     maskSend: true,
     keepHist: true,
     outfmt: 'detailed',
@@ -70,6 +71,10 @@
     S.history = loadStoredRecords();
     renderDims();
     bind();
+    // 密码管理器可能在加载后把上次保存的密钥偷偷填回来：那等于「刷新后仍在」，
+    // 也会让用户以为「改好的 Key 又变回旧的了」，所以只清自动填充的值，不动手输的
+    dropAutofillKey();
+    setTimeout(dropAutofillKey, 500);
     syncSettingsUI();
     syncPerspectiveUI();
     updateWeightSum();
@@ -303,27 +308,47 @@
       });
     });
     $('apiNoKey').addEventListener('change', function () {
-      var noKey = this.checked;
-      $('apiKey').disabled = noKey;
-      $('btnToggleKey').disabled = noKey;
-      $('keyReq').style.display = noKey ? 'none' : '';
+      applyNoKeyUI(this.checked);
       clearFieldError('err-apiKey');
+      markApiEdited(this.checked ? '已改为「无需密钥」：本次请求不会带上 Authorization，请重新测试连接。' : '已取消「无需密钥」：将使用输入框里的 Key，请重新测试连接。');
     });
     $('btnToggleKey').addEventListener('click', toggleKey);
+    $('btnClearKey').addEventListener('click', clearKey);
     $('btnTestApi').addEventListener('click', testApi);
     ['apiBase', 'apiModel', 'apiKey'].forEach(function (id) {
-      $(id).addEventListener('input', function () {
-        if (id === 'apiKey') S.apiKey = this.value;
+      var el = $(id);
+      el.addEventListener('input', function () {
         clearFieldError('err-' + id);
-        clearInvalid(this);
+        clearInvalid(el);
+        if (id === 'apiKey') {
+          S.apiKey = el.value;
+          // 一旦真的输入了密钥，就自动取消「无需密钥」：
+          // 否则用户填了 Key 却仍被当作无密钥请求，只会看到 401 而不知道是被谁挡住的
+          if ($('apiNoKey').checked && el.value.trim()) {
+            $('apiNoKey').checked = false;
+            applyNoKeyUI(false);
+          }
+        }
+        markApiEdited(id === 'apiKey' ? '密钥已修改，请点「测试连接」验证新 Key。' : '配置已修改，请重新测试连接。');
+      });
+      // 浏览器自动填充 / 密码管理器可能只触发 change 不触发 input
+      el.addEventListener('change', function () {
+        if (id === 'apiKey') S.apiKey = el.value;
+        if (id === 'apiKey' && $('apiNoKey').checked && el.value.trim()) {
+          $('apiNoKey').checked = false;
+          applyNoKeyUI(false);
+        }
       });
     });
     // 密钥只进入闭包变量；阻止浏览器自动填充覆盖
     $('apiKey').setAttribute('autocomplete', 'new-password');
+    $('apiKey').addEventListener('keydown', function () { S.keyTouched = true; });
     $('apiKey').addEventListener('paste', function () {
       var el = this;
+      S.keyTouched = true;
       setTimeout(function () { S.apiKey = el.value; }, 0);
     });
+    applyNoKeyUI($('apiNoKey').checked);
 
     // 维度
     $('dims').addEventListener('input', function (e) {
@@ -535,6 +560,73 @@
     btn.textContent = show ? '隐藏' : '显示';
     btn.setAttribute('aria-pressed', show ? 'true' : 'false');
     btn.setAttribute('aria-label', show ? '隐藏密钥' : '显示密钥');
+  }
+
+  /* ---------- API Key：任何时候都必须可编辑 ---------- */
+  // 「无需密钥」只影响是否发送 Authorization，不再把输入框置灰。
+  // 之前用 disabled 表达这个状态，结果是勾上之后用户点不进、也改不掉，
+  // 只能去猜是哪个开关锁住了输入框。
+  function applyNoKeyUI(noKey) {
+    var el = $('apiKey');
+    if (!el) return;
+    el.disabled = false;
+    el.removeAttribute('disabled');
+    el.classList.toggle('is-skipped', !!noKey);
+    var req = $('keyReq');
+    if (req) req.style.display = noKey ? 'none' : '';
+    var skip = $('keySkipNote');
+    if (skip) skip.hidden = !noKey;
+    var tg = $('btnToggleKey');
+    if (tg) tg.disabled = false;
+  }
+
+  // 请求一律以输入框当前值为准：自动填充、程序赋值、粘贴都能读到最新值
+  function keyValue() {
+    var el = $('apiKey');
+    if (el) S.apiKey = String(el.value || '');
+    return S.apiKey;
+  }
+
+  function clearKey() {
+    var el = $('apiKey');
+    if (!el) return;
+    el.value = '';
+    S.apiKey = '';
+    clearFieldError('err-apiKey');
+    clearInvalid(el);
+    markApiEdited('密钥已清空，请输入或粘贴新的 Key。');
+    focusKey(false);
+  }
+
+  function focusKey(selectAll) {
+    var el = $('apiKey');
+    if (!el) return;
+    if (document.activeElement !== el) {
+      try { el.focus(); } catch (e) { /* 忽略 */ }
+    }
+    if (selectAll) { try { el.select(); } catch (e) { /* 忽略 */ } }
+  }
+
+  // 配置一改，旧的测试结论就不再成立：把「鉴权失败」这类红字换成待重测提示，
+  // 否则用户改完 Key 仍盯着上一轮的 401，会以为修改没生效。
+  function markApiEdited(msg) {
+    var st = $('apiStatus');
+    var btn = $('btnTestApi');
+    if (!st || (btn && btn.disabled)) return;
+    if (!String(st.textContent || '').trim()) return;
+    st.textContent = msg;
+    st.className = 'apistat';
+  }
+
+  // 只处理浏览器自动填充进来的值：用户自己敲的不碰
+  function dropAutofillKey() {
+    var el = $('apiKey');
+    if (!el || !el.value || S.keyTouched) return;
+    var autofilled = false;
+    try { autofilled = el.matches(':-webkit-autofill'); } catch (e) { autofilled = false; }
+    if (!autofilled) return;
+    el.value = '';
+    S.apiKey = '';
   }
 
   /* ================= 简历预览 / 脱敏 ================= */
@@ -804,7 +896,7 @@
       if (!base) errs.push({ msg: '请填写模型接口地址（Base URL）。', target: 'apiBase' });
       else if (!/^https?:\/\/[^\s]+$/i.test(base)) errs.push({ msg: '接口地址需为完整的 http(s) URL，例如 https://api.openai.com/v1。', target: 'apiBase' });
       if (!model) errs.push({ msg: '请填写模型名称，例如 gpt-4o-mini 或 deepseek-chat。', target: 'apiModel' });
-      if (!noKey && !$('apiKey').value.trim()) errs.push({ msg: '请填写 API Key，或勾选「该接口无需密钥」。', target: 'apiKey' });
+      if (!noKey && !keyValue().trim()) errs.push({ msg: '请填写 API Key，或勾选「该接口无需密钥」。', target: 'apiKey' });
     }
 
     var onDims = S.dims.filter(function (d) { return d.on; });
@@ -1015,7 +1107,7 @@
   function callApi(messages, timeoutSec, maxTokens) {
     var endpoint = apiEndpoint($('apiBase').value);
     var model = $('apiModel').value.trim();
-    var key = String($('apiKey').value || '').trim();
+    var key = keyValue().trim();
     var noKey = $('apiNoKey').checked;
     var headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
     if (key && !noKey) headers.Authorization = 'Bearer ' + key;
@@ -1149,9 +1241,12 @@
       setBusy(false);
       $('runHint').textContent = 'AI 模型 API · 需要密钥 · 速度取决于接口';
       var extra = '';
-      if (/跨域|CORS|网络请求失败/i.test(err.message || '')) extra = ' 也可以直接点「开始匹配分析」并切回本地引擎。';
+      var authFail = !!(err && (err.status === 401 || err.status === 403)) || /鉴权失败/.test(err.message || '');
+      if (authFail) extra = ' 已选中密钥框，换成有效的 Key（或勾选「无需密钥」）后可直接重试，不需要重新填其他字段。';
+      else if (/跨域|CORS|网络请求失败/i.test(err.message || '')) extra = ' 也可以直接点「开始匹配分析」并切回本地引擎。';
       else if (/JSON|解析|Unexpected|position|截断|对象|契约|结构/.test(err.message || '')) extra = ' 已自动重试一次；若仍失败，可换用输出更稳定的模型，或先切回本地引擎得到结果。';
       showAlert([{ msg: (err && err.message ? err.message : '模型调用失败') + extra }]);
+      if (authFail) focusKey(true);
     });
   }
 
@@ -2300,6 +2395,7 @@
     S.resumeRaw = '';
     S.fileName = '';
     S.apiKey = '';
+    S.keyTouched = false;
     S.result = null;
     S.resultSig = '';
     S.history = [];
@@ -2345,9 +2441,7 @@
     if ($('parsedBox')) $('parsedBox').hidden = true;
     $$('input[name=engine]').forEach(function (r) { r.checked = r.value === 'local'; });
     $('apiNoKey').checked = false;
-    $('apiKey').disabled = false;
-    $('btnToggleKey').disabled = false;
-    $('keyReq').style.display = '';
+    applyNoKeyUI(false);
     switchTab('paste');
     renderDims();
     syncSettingsUI();
@@ -2424,7 +2518,7 @@
     if (!base) bad.push({ id: 'err-apiBase', el: 'apiBase', msg: '请填写接口地址。' });
     else if (!/^https?:\/\//i.test(base)) bad.push({ id: 'err-apiBase', el: 'apiBase', msg: '地址需以 http:// 或 https:// 开头。' });
     if (!model) bad.push({ id: 'err-apiModel', el: 'apiModel', msg: '请填写模型名称。' });
-    if (!noKey && !$('apiKey').value.trim()) bad.push({ id: 'err-apiKey', el: 'apiKey', msg: '请填写 API Key。' });
+    if (!noKey && !keyValue().trim()) bad.push({ id: 'err-apiKey', el: 'apiKey', msg: '请填写 API Key。' });
     if (bad.length) {
       bad.forEach(function (b) {
         var el = $(b.id);
@@ -2434,6 +2528,7 @@
       });
       st.textContent = '配置不完整，无法测试。';
       st.className = 'apistat is-bad';
+      if (!noKey && !keyValue().trim()) focusKey(false);
       return;
     }
 
@@ -2452,8 +2547,12 @@
         st.className = 'apistat is-ok';
         return;
       }
-      st.textContent = err && err.message ? err.message : '测试失败，请检查配置。';
+      // 鉴权失败时把光标送回密钥框并全选：直接打字就是替换，不用先想办法把旧值删掉
+      var authFail = !!(err && (err.status === 401 || err.status === 403));
+      st.textContent = (err && err.message ? err.message : '测试失败，请检查配置。') +
+        (authFail ? ' 下面已选中密钥框，直接输入或粘贴新的 Key，再点「测试连接」即可。' : '');
       st.className = 'apistat is-bad';
+      if (authFail) focusKey(true);
     }).then(function () {
       $('btnTestApi').disabled = false;
     });
