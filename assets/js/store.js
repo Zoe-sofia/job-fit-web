@@ -166,6 +166,17 @@
     return normalize(list).filter(function (r) { return r.id !== id; });
   }
 
+  // 批量删除：一次滤掉多条，只认 id；未知 id 会被忽略，其余记录顺序不变
+  function removeMany(list, ids) {
+    var set = {};
+    (Array.isArray(ids) ? ids : []).forEach(function (id) {
+      if (typeof id === 'string' && id) set[id] = 1;
+    });
+    var keys = Object.keys(set);
+    if (!keys.length) return normalize(list);
+    return normalize(list).filter(function (r) { return !set[r.id]; });
+  }
+
   function find(list, id) {
     var all = normalize(list);
     for (var i = 0; i < all.length; i++) if (all[i].id === id) return all[i];
@@ -287,6 +298,7 @@
     makeRecord: makeRecord,
     append: append,
     remove: remove,
+    removeMany: removeMany,
     find: find,
     ordinal: ordinal,
     byJob: byJob,

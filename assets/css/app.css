@@ -504,6 +504,13 @@ button{font:inherit;color:inherit}
 .history{margin-top:16px}
 .histstat{margin:-6px 0 14px;font-size:11.5px;color:var(--ink-3);line-height:1.6}
 .histwarn{margin:0 0 12px;padding:8px 11px;border:1px solid var(--line);border-radius:9px;background:var(--amber-soft);color:var(--ink-2);font-size:11.5px;line-height:1.6}
+/* 批量勾选条：选中数即操作范围；未选中时按钮禁用，用文案说明该先做什么 */
+.histbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:7px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)}
+.histbar__all{flex:0 0 auto;font-size:12px}
+.histbar__cnt{font-size:11.5px;color:var(--ink-3);line-height:1.5}
+.histbar__acts{display:flex;gap:8px;margin-left:auto}
+.histbar__msg{font-size:11.5px;color:var(--brand);line-height:1.5}
+.histbar__msg:empty{display:none}
 .histlist{display:grid;gap:16px}
 .histlist li{min-width:0}
 .histgroup__head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:0 2px 7px;border-bottom:1px solid var(--line-2)}
@@ -523,6 +530,11 @@ button{font:inherit;color:inherit}
 .histitem__sc b{font:700 19px/1 var(--sans);font-variant-numeric:tabular-nums}
 .histitem__sc em{font-style:normal;font-size:10.5px;color:var(--ink-3)}
 .histlist time{color:var(--ink-3);font-size:11px}
+/* 勾选框与记录条并排：勾选不触发打开详情，所以放在按钮外侧 */
+.histrow{display:flex;align-items:center;gap:8px}
+.histrow__pick{flex:0 0 auto;display:flex;align-items:center;gap:0;padding:0 1px;cursor:pointer}
+.histrow__pick input{width:15px;height:15px;accent-color:var(--brand);cursor:pointer;margin:0}
+.histrow .histitem{flex:1;min-width:0}
 
 /* ============ dialog ============ */
 .dlg{border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);padding:0;width:min(880px,calc(100vw - 28px));max-width:900px;max-height:min(88vh,940px);box-shadow:var(--sh-3);overflow:hidden}
@@ -679,6 +691,9 @@ select:focus{outline:none;border-color:var(--brand-focus);box-shadow:0 0 0 3.5px
   /* 窄屏标题里已写明视角，徽标可省，给正文让出宽度 */
   .histitem__role{display:none}
   .histitem{gap:9px;padding:10px 11px}
+  .histbar__acts{margin-left:0;width:100%}
+  .histbar__acts .btn{flex:1}
+  .histbar__msg{width:100%}
 }
 @media (max-width:420px){
   .brand__txt strong{font-size:15px}

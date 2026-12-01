@@ -211,3 +211,47 @@ test('记录：损坏数据不炸，非法条目被丢弃', () => {
   assert.equal(store.parseStore(null).records.length, 0);
   assert.equal(store.normalize([null, {}, { result: {} }, { result: { overallScore: 60 } }]).length, 1);
 });
+
+test('批量删除：只删勾选的 id，其余记录与顺序不变', () => {
+  const { engine, store } = load();
+  let list = [];
+  ['2026-11-21T09:00:00.000Z', '2026-11-21T10:00:00.000Z', '2026-11-21T11:00:00.000Z']
+    .forEach((at) => { list = store.append(list, rec(engine, store, 'candidate', at)).records; });
+  const ids = list.map((r) => r.id);
+  assert.equal(new Set(ids).size, 3);
+
+  const left = store.removeMany(list, [ids[0], ids[2]]);
+  assert.equal(left.length, 1);
+  assert.equal(left[0].id, ids[1], '未勾选的记录必须保留');
+
+  // 边界：空选、未知 id、重复 id 都不得误删
+  assert.equal(store.removeMany(list, []).length, 3);
+  assert.equal(store.removeMany(list, ['nope']).length, 3);
+  assert.equal(store.removeMany(list, [ids[0], ids[0]]).length, 2, '重复 id 只删一份');
+  assert.equal(store.removeMany(list, null).length, 3);
+
+  // 纯函数：不改入参；返回仍按时间倒序
+  assert.equal(list.length, 3);
+  assert.equal(left[0].at, '2026-11-21T10:00:00.000Z');
+
+  // 全部删除后为空，且不影响原列表
+  assert.equal(store.removeMany(list, ids).length, 0);
+  assert.equal(list.length, 3);
+});
+
+test('批量导出：只包含勾选记录，删除墓碑不随局部导出带出', () => {
+  const { engine, store } = load();
+  let list = [];
+  ['2026-11-21T09:00:00.000Z', '2026-11-21T10:00:00.000Z']
+    .forEach((at) => { list = store.append(list, rec(engine, store, 'candidate', at)).records; });
+  const picked = [list[1].id];
+  const payload = store.toStore(list.filter((r) => picked.includes(r.id)), []);
+  assert.equal(payload.count, 1);
+  assert.equal(payload.records.length, 1);
+  assert.equal(payload.records[0].id, picked[0]);
+  assert.deepEqual(payload.deleted, []);
+  // 导出可回读
+  const back = store.parseStore(JSON.stringify(payload));
+  assert.equal(back.records.length, 1);
+  assert.equal(back.deleted.length, 0);
+});

@@ -533,6 +533,15 @@
     </div>
     <p class="histstat" id="histStat"></p>
     <p class="histwarn" id="histWarn" hidden></p>
+    <div class="histbar" id="histBar" hidden>
+      <label class="check histbar__all"><input type="checkbox" id="histSelAll"><span>全选当前列表</span></label>
+      <span class="histbar__cnt" id="histSelCnt"></span>
+      <span class="histbar__acts">
+        <button type="button" class="btn btn--ghost btn--sm" id="btnHistExportSel" disabled>导出所选</button>
+        <button type="button" class="btn btn--quiet btn--sm" id="btnHistDelSel" disabled>删除所选</button>
+      </span>
+      <span class="histbar__msg" id="histPickMsg" role="status" aria-live="polite"></span>
+    </div>
     <ul id="histList" class="histlist"></ul>
   </section>
 
