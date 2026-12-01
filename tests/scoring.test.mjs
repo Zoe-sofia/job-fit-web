@@ -308,3 +308,66 @@ test('同义词表不制造上下位误判：只写数仓不算会数据分析',
   });
   assert.equal(r.skills.find((s) => s.name === '数据分析').status, 'missing', '数仓经验不能自动等同数据分析');
 });
+
+/* ---------------- AI 模式：硬性条件与视角文案的口径一致性 ---------------- */
+
+// 大专 + 缺少核心技能：本地规则会判定硬性条件未通过
+const LOW_EDU_RESUME = `张三  现居深圳
+2019.09-2022.06  XX职业技术学院  计算机应用  大专
+2022.07-2025.11  YY科技有限公司  运营专员
+负责日常数据整理与社群维护，使用 Excel 做周报
+与产品、设计协作推进活动上线`;
+
+test('硬性条件以本地规则为准：模型漏判 fail 时封顶不被绕过', () => {
+  const E = load();
+  const local = E.analyze({
+    job: FULL_JOB, resume: LOW_EDU_RESUME,
+    prefs: { city: '深圳', salary: '30K' }, config: CFG
+  });
+  assert.ok(local.scoreMeta.hardCapApplied, '本地应判定至少一项硬性条件未通过');
+  assert.ok(local.overallScore <= E.HARD_FAIL_SCORE, '封顶后主分不得超过 44');
+
+  // 模型自报「全部通过」：不得据此取消封顶（契约第五、七节）
+  const apiList = local.hardConstraints.map((h) => ({ label: h.label, status: 'pass', note: '' }));
+  const resolved = E.resolveHardConstraints(local.hardConstraints, apiList);
+  assert.equal(resolved.length, local.hardConstraints.length);
+  assert.ok(resolved.some((h) => h.status === 'fail'), '必须以本地判定为准');
+  assert.deepEqual(resolved.map((h) => h.status), local.hardConstraints.map((h) => h.status),
+    '整体采用本地判定，不逐项与模型混用');
+
+  // 本地一条都没有时，才退回模型结果（避免门槛形同虚设）
+  assert.equal(E.resolveHardConstraints([], apiList).length, local.hardConstraints.length);
+  assert.ok(E.resolveHardConstraints([], apiList).every((h) => h.status === 'pass'));
+
+  // 非法状态被丢弃，不进入渲染
+  assert.equal(E.resolveHardConstraints([{ label: 'X', status: 'nope' }], []).length, 0);
+  assert.equal(E.resolveHardConstraints(null, null).length, 0);
+});
+
+test('切换视角只改措辞：视角文案复用传入的分数事实，不引入新数字', () => {
+  const E = load();
+  const base = E.analyze({
+    job: FULL_JOB, resume: LOW_EDU_RESUME,
+    prefs: { city: '深圳', salary: '30K' }, config: CFG, perspective: 'interviewer'
+  });
+  const facts = { overall: 74, confidence: 48, confLevel: 'low', confLabel: '低置信度', rangeText: '60–88', verdict: 'good' };
+  const pv = E.analyze({
+    job: FULL_JOB, resume: LOW_EDU_RESUME,
+    prefs: { city: '深圳', salary: '30K' }, config: CFG, perspective: 'interviewer', scoreFacts: facts
+  });
+
+  // 分数事实不得被改写：传入的只是措辞素材
+  assert.equal(pv.overallScore, base.overallScore, '视角重排不得改变主分');
+  assert.equal(pv.unconstrainedScore, base.unconstrainedScore);
+  assert.deepEqual(pv.scoreRange, base.scoreRange);
+  assert.equal(pv.confidence, base.confidence);
+
+  // 抬头引用的是传入的那组数字，与上方读数一致
+  assert.match(pv.perspective.headline, /候选人匹配度 74 分/);
+  assert.match(pv.perspective.headline, /60–88/);
+  assert.match(pv.perspective.headline, /低置信度 48%/);
+  assert.doesNotMatch(pv.perspective.headline, new RegExp('候选人匹配度 ' + base.overallScore + ' 分'),
+    '抬头不能出现与读数不一致的第二个分数');
+  assert.equal(pv.perspective.role, 'interviewer');
+  assert.ok(pv.perspective.sections.length >= 3);
+});

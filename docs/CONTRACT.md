@@ -75,7 +75,7 @@
 
 1. 上限为 **44**，不是 0——简历可能在其他维度很强，不该被判「毫无希望」。
 2. **只降不升**：加权分 27 时保持 27，不会被抬到 44。这一点极易写错（早期版本曾用固定值替换，导致低分被抬高）。
-3. **不采信模型自报的分数**：AI 模式下模型可能返回 `overallScore`，一律丢弃，用本地维度分重算封顶。
+3. **不采信模型自报的分数**：AI 模式下模型可能返回 `overallScore`，一律丢弃，用本地维度分重算封顶。硬性条件的 `pass / flag / fail` 同样以本地规则为准（`engine.resolveHardConstraints`，本地为空时才回退模型结果）——模型漏判 `fail` 不得让封顶失效，否则会出现「分数未封顶、文案却写着已封顶」的自相矛盾。
 
 ### 副评分 `unconstrainedScore`
 
@@ -242,7 +242,7 @@ AI 模式额外要求：模型只负责 `summary` / `strengths` / `gaps` / `risk
 
 硬约束：
 
-1. **分数不变**：`overallScore`、`unconstrainedScore`、`dimensions`、`hardConstraints`、`verdict`、`confidence` 与视角完全无关。同一输入切换视角，上述字段必须逐一相等。
+1. **分数不变**：`overallScore`、`unconstrainedScore`、`dimensions`、`hardConstraints`、`verdict`、`confidence` 与视角完全无关。同一输入切换视角，上述字段必须逐一相等。切换时若就地重算措辞，必须把既有结果的分数事实（`scoreFacts`：主分 / 区间 / 置信度档位 / 结论）传给引擎，**视角文案只能引用这些值**，不得出现与读数区不一致的第二个数字。
 2. **证据不新增**：视角不能引入简历或 JD 之外的事实。
 3. **不越权**：求职者视角不承诺录用概率、不评判性格；面试官视角不做录用决定、不给薪资谈判建议。
 4. **小节 key 固定**，标题用中文；`items` 建议 ≤ 6 条，`tag` ≤ 6 字。
@@ -276,7 +276,7 @@ AI 模式额外要求：模型只负责 `summary` / `strengths` / `gaps` / `risk
 3. **完整性**：`job.description`（JD 原文）、`result.dimensions`、`result.hardConstraints`、`result.perspective.sections` 必须与当次输出一致；不含简历原文，证据已脱敏。
 4. **序号是算出来的**：列表里的「第 N 次分析」按同 `jobKey` 记录的 `atMs` 正序计算，不写入记录本身，避免删除后序号错乱。
 5. **导出可回读**：`toStore()` 产出 `{schema, updatedAt, count, records, deleted}`，`parseStore()` 必须能原样读回；`deleted` 是删除墓碑，用于阻止仓库基线把已删记录带回来。
-6. **导出载体是 Excel，口径不变**：`assets/js/record-export.js` 把同一个 `toStore()` 结果映射为多张工作表——「分析记录」表的列顺序必须等于 record 的键顺序（对象按点号展开），数组字段各自成表且行序等于数组顺序，「记录JSON」表必须是 `JSON.stringify(payload, null, 2)` 的逐行原文。字段、顺序、内容不得因换载体而变化；数值字段必须写成数字而非文本。
+6. **导出载体是 Excel，口径不变**：`assets/js/record-export.js` 把同一个 `toStore()` 结果映射为多张工作表——「分析记录」表的列顺序必须等于 record 的键顺序（对象按点号展开），数组字段各自成表且行序等于数组顺序，「记录JSON」表必须是 `JSON.stringify(payload, null, 2)` 的逐行原文。字段、顺序、内容不得因换载体而变化；数值字段必须写成数字而非文本。**勾选导出走同一条 `toStore()`**：只传勾选的记录、`deleted` 传空数组（局部导出不带整库墓碑），因此同样可回读；删除是批量的删除动作，仍按第 5 条把 id 记入 `deleted`。
 7. 存储：一个键 `offerfit.records.v1`，开启保存写 `localStorage`，关闭只写 `sessionStorage`；两处按 `id` 合并，不互相覆盖。上限 200 条，超出只丢最旧。
 
 ## 十、同义词、技能层级与手动修正

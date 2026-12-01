@@ -819,6 +819,22 @@ window.OfferFitEngine = (function () {
     };
   }
 
+  // 硬性条件以本地规则为准：模型只负责措辞，不负责认定「门槛过没过」（契约第七节）。
+  // 本地有判定就直接用本地；本地为空时才退回模型给的列表，避免「模型漏判 → 封顶形同虚设」。
+  function resolveHardConstraints(localList, apiList) {
+    function pick(list) {
+      var out = [];
+      (Array.isArray(list) ? list : []).forEach(function (h) {
+        if (!h || typeof h !== 'object') return;
+        if (!STATUS[h.status]) return;
+        out.push({ label: String(h.label || '条件'), status: h.status, note: String(h.note || '') });
+      });
+      return out;
+    }
+    var local = pick(localList);
+    return local.length ? local : pick(apiList);
+  }
+
   /* ---------------- 置信度与匹配区间 ----------------
      confidence 回答的是「这个分数有多少证据支撑」，不是「模型有多自信」。
      三组来源：维度权重覆盖、规则命中数量（技能项 / 带证据项）、
@@ -1643,6 +1659,12 @@ window.OfferFitEngine = (function () {
     advice = advice.slice(0, 6);
 
     /* --- 双视角建议：分数已定，这里只决定「对谁说什么」 --- */
+    // 切换视角时由调用方传入既有结果的分数事实：措辞必须与上方读数一致，不能一边显示 74 一边写 44
+    var facts = (input.scoreFacts && typeof input.scoreFacts === 'object') ? input.scoreFacts : null;
+    function pickFact(key, fallback) {
+      var v = facts ? facts[key] : null;
+      return v == null || v === '' ? fallback : v;
+    }
     var perspective = buildPerspective(role, {
       job: job,
       skills: skills,
@@ -1665,14 +1687,14 @@ window.OfferFitEngine = (function () {
       bestSim: bestSim,
       industryMatch: industryMatch,
       softInJd: softInJd,
-      overall: overall,
-      unconstrained: unconstrained.score,
-      confidence: confidence,
-      confLevel: ci.level,
-      confLabel: ci.label,
+      overall: pickFact('overall', overall),
+      unconstrained: pickFact('unconstrained', unconstrained.score),
+      confidence: pickFact('confidence', confidence),
+      confLevel: pickFact('confLevel', ci.level),
+      confLabel: pickFact('confLabel', ci.label),
       confReasons: ci.reasons,
-      rangeText: rangeText,
-      verdict: verdict,
+      rangeText: pickFact('rangeText', rangeText),
+      verdict: pickFact('verdict', verdict),
       jobPay: jobPay,
       prefTarget: prefTarget,
       jobCity: jobCity,
@@ -2137,6 +2159,7 @@ window.OfferFitEngine = (function () {
     HARD_FAIL_SCORE: HARD_FAIL_SCORE,
     clampScore: clampScore,
     unconstrainedOf: unconstrainedOf,
+    resolveHardConstraints: resolveHardConstraints,
     parseResume: parseResume,
     detectedSkills: detectedSkills,
     confidenceOf: confidenceOf,

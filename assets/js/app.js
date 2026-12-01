@@ -48,6 +48,8 @@
     prsAuto: null,
     history: [],
     histDeleted: [],
+    // 批量操作：只存 id，列表重新渲染后仍保持勾选；已删除/已不存在的 id 会被过滤掉
+    histPicked: [],
     histWarn: '',
     repoTried: false,
     busy: false
@@ -458,6 +460,27 @@
     $('btnHistLoad').addEventListener('click', function () { loadHist(histSel); });
     $('btnHistDel').addEventListener('click', function () { delHist(histSel); });
     $('btnHistExport').addEventListener('click', exportRecords);
+    // 勾选：只更新选中集合与按钮状态，不重绘列表（避免打断滚动位置）
+    $('histList').addEventListener('change', function (e) {
+      var box = e.target;
+      if (!box || !box.classList || !box.classList.contains('histpick')) return;
+      var id = box.getAttribute('data-id');
+      if (!id) return;
+      var i = S.histPicked.indexOf(id);
+      if (box.checked) { if (i === -1) S.histPicked.push(id); }
+      else if (i !== -1) S.histPicked.splice(i, 1);
+      pickMsg('');
+      syncHistPickBar();
+    });
+    $('histSelAll').addEventListener('change', function () {
+      var on = this.checked;
+      S.histPicked = on ? S.history.map(function (r) { return r.id; }) : [];
+      $$('.histpick').forEach(function (box) { box.checked = on; });
+      pickMsg('');
+      syncHistPickBar();
+    });
+    $('btnHistExportSel').addEventListener('click', exportPicked);
+    $('btnHistDelSel').addEventListener('click', deletePicked);
     $('histDlg').addEventListener('click', function (e) { if (e.target === this) closeHist(); });
     $('histDlg').addEventListener('close', function () { histSel = null; });
 
@@ -518,6 +541,23 @@
     });
   }
 
+  // 视角重排用：把既有结果的分数事实取出来，交给引擎写措辞。
+  // 切换视角只换说法，不能引入新的数字（契约第八节硬约束 1）。
+  function scoreFactsOf(r) {
+    if (!r) return null;
+    var cm = r.confidenceMeta || {};
+    var sr = r.scoreRange;
+    return {
+      overall: r.overallScore,
+      unconstrained: r.unconstrainedScore,
+      confidence: r.confidence,
+      confLevel: cm.level || '',
+      confLabel: cm.label || '',
+      rangeText: (sr && typeof sr.low === 'number' && typeof sr.high === 'number') ? sr.low + '–' + sr.high : '',
+      verdict: r.verdict || ''
+    };
+  }
+
   function refreshPerspective() {
     if (!S.result) return;
     var m = pmeta();
@@ -533,7 +573,8 @@
         config: collectConfig(),
         engine: 'local',
         perspective: S.perspective,
-        overrides: overridesOf()
+        overrides: overridesOf(),
+        scoreFacts: scoreFactsOf(S.result)
       });
       // 只换视角相关文案，分数与证据保持原样
       S.result.perspective = local.perspective;
@@ -1325,9 +1366,10 @@
     if (!dims.length) dims = local.dimensions;
 
     var th = (cfg && cfg.thresholds) || S.thresholds;
-    var hardList = (data.hardConstraints || []).map(function (h) {
-      return { label: h.label || '条件', status: h.status || 'unknown', note: h.note || '' };
-    });
+    // 硬性条件一律以本地规则为准：模型只负责措辞，不能自己认定「门槛过没过」。
+    // 曾直接采信模型的 hardConstraints，模型漏判 fail 时封顶不生效——界面显示 74 分，
+    // 文案却按本地规则写着「已按规则封顶」，同一个面板里出现两套事实（契约第五、七节）。
+    var hardList = E.resolveHardConstraints(local.hardConstraints, data.hardConstraints);
     var hardFails = hardList.filter(function (h) { return h.status === 'fail'; });
     // 与本地引擎同一口径：总分为全维度加权分，硬性条件 fail 时以 44 为上限（只降不升）
     var unc = E.unconstrainedOf(dims);
@@ -2061,6 +2103,10 @@
 
     S.history = ST.normalize(S.history);
     var groups = ST.byJob(S.history);
+    // 勾选只认当前列表里还存在的 id：删除、清空或切换存储后不会留下幽灵选中
+    S.histPicked = S.histPicked.filter(function (id) {
+      return S.history.some(function (r) { return r.id === id; });
+    });
 
     $('optKeep').checked = S.keepHist;
     if (warnEl) { warnEl.hidden = !S.histWarn; warnEl.textContent = S.histWarn || ''; }
@@ -2069,6 +2115,7 @@
       card.hidden = true;
       list.innerHTML = '';
       if (statEl) statEl.textContent = '';
+      syncHistPickBar();
       syncDisclaimer();
       return;
     }
@@ -2099,7 +2146,13 @@
         var rangeTxt = (sr && typeof sr.low === 'number' && typeof sr.high === 'number') ? ' · ' + sr.low + '–' + sr.high : '';
         var cmm = h.result.confidenceMeta || {};
         var lvTxt = cmm.level === 'low' ? ' · 低置信' : '';
-        return '<li><button type="button" class="histitem" data-id="' + esc(h.id) + '">' +
+        return '<li class="histrow">' +
+          '<label class="histrow__pick" title="勾选后可批量导出或删除">' +
+          '<input type="checkbox" class="histpick" data-id="' + esc(h.id) + '"' +
+          (S.histPicked.indexOf(h.id) !== -1 ? ' checked' : '') +
+          ' aria-label="选择「' + esc(g.jobTitle || '未命名岗位') + '」第 ' + h.seq + ' 次分析（' + esc(h.roleLabel) + '）">' +
+          '</label>' +
+          '<button type="button" class="histitem" data-id="' + esc(h.id) + '">' +
           '<span class="histitem__role histitem__role--' + (h.role === 'interviewer' ? 'iv' : 'cd') + '">' +
           (h.role === 'interviewer' ? '面试官' : '求职者') + '</span>' +
           '<span class="histitem__main">' +
@@ -2117,7 +2170,97 @@
       }).join('');
       return head + rows + '</ul></li>';
     }).join('');
+    syncHistPickBar();
     syncDisclaimer();
+  }
+
+  /* ---------------- 批量勾选 ---------------- */
+  // 选中数即操作范围：未选中时按钮禁用并给出提示，避免「点了没反应」
+  function syncHistPickBar() {
+    var bar = $('histBar');
+    var all = $('histSelAll');
+    var cnt = $('histSelCnt');
+    var expBtn = $('btnHistExportSel');
+    var delBtn = $('btnHistDelSel');
+    var total = S.history.length;
+    var sel = S.histPicked.length;
+
+    if (bar) bar.hidden = total === 0;
+    if (cnt) {
+      cnt.textContent = sel === 0
+        ? '未选择记录 · 勾选左侧方框后可批量导出或删除'
+        : '已选 ' + sel + ' 条 / 共 ' + total + ' 条';
+    }
+    if (all) {
+      all.checked = total > 0 && sel === total;
+      all.indeterminate = sel > 0 && sel < total;
+      all.disabled = total === 0;
+    }
+    [expBtn, delBtn].forEach(function (btn) {
+      if (!btn) return;
+      btn.disabled = sel === 0;
+      btn.title = sel === 0 ? '先勾选记录再操作' : '作用于已选的 ' + sel + ' 条记录';
+    });
+  }
+
+  // 结果反馈：条上直接显示一行，几秒后自动收起（比按钮闪一下更好读）
+  var pickMsgTimer = 0;
+  function pickMsg(text) {
+    var el = $('histPickMsg');
+    if (!el) return;
+    el.textContent = text || '';
+    if (pickMsgTimer) clearTimeout(pickMsgTimer);
+    if (!text) return;
+    pickMsgTimer = setTimeout(function () { el.textContent = ''; }, 4000);
+  }
+
+  // 按当前列表顺序取出勾选的记录（顺序稳定，导出表里的行序可预期）
+  function pickedRecords() {
+    return S.history.filter(function (r) { return S.histPicked.indexOf(r.id) !== -1; });
+  }
+
+  // 只导出勾选的记录：deleted 置空，避免局部导出把整库的删除墓碑带出去
+  function exportPicked() {
+    var picked = pickedRecords();
+    if (!picked.length) { pickMsg('未选择记录，先勾选要导出的条目'); return; }
+    if (!RX || typeof RX.build !== 'function') { pickMsg('导出组件未加载，请刷新页面后重试'); return; }
+    var payload = ST.toStore(picked, [], {
+      note: 'OfferFit 岗位分析记录（仅包含勾选的 ' + picked.length + ' 条）。字段与顺序同整库导出，可直接回读。'
+    });
+    payload.exportedAt = new Date().toISOString();
+    var built;
+    try {
+      built = RX.build(payload);
+    } catch (err) {
+      pickMsg('生成失败：' + ((err && err.message) || '未知错误'));
+      return;
+    }
+    var blob = new Blob([built.bytes], { type: RX.MIME });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = RX.fileName(payload).replace(/\.xlsx$/, '') + '-selected-' + picked.length + '.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+    pickMsg('已导出所选 ' + picked.length + ' 条记录');
+  }
+
+  // 批量删除：二次确认 → 一次滤掉 → 记删除墓碑 → 刷新列表并反馈
+  function deletePicked() {
+    var ids = S.histPicked.slice();
+    if (!ids.length) { pickMsg('未选择记录，先勾选要删除的条目'); return; }
+    if (!window.confirm('将删除勾选的 ' + ids.length + ' 条分析记录（同岗位其他记录不受影响），操作不可撤销。\n' +
+      '如需留档，请先「导出所选」或「导出 Excel」。是否继续？')) return;
+    var before = S.history.length;
+    S.history = ST.removeMany(S.history, ids);
+    ids.forEach(function (id) { if (S.histDeleted.indexOf(id) === -1) S.histDeleted.push(id); });
+    S.histPicked = [];
+    if (!S.history.length) S.histWarn = '';
+    persistHistory();
+    renderHistory();
+    pickMsg('已删除所选 ' + (before - S.history.length) + ' 条记录');
   }
 
   function histDetailHtml(h) {
@@ -2378,6 +2521,7 @@
       if (S.histDeleted.indexOf(h.id) === -1) S.histDeleted.push(h.id);
     });
     S.history = [];
+    S.histPicked = [];
     S.histWarn = '';
     persistHistory();
     closeHist();
@@ -2472,6 +2616,7 @@
     S.maskSend = true;
     S.keepHist = true;
     S.histDeleted = [];
+    S.histPicked = [];
     S.histWarn = '';
     S.engine = 'local';
     S.prefs = { city: '', salary: '' };
