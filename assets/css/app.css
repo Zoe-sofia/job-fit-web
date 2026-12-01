@@ -306,6 +306,22 @@ button{font:inherit;color:inherit}
 .mod--engine .hint{margin-top:8px}
 .mod--engine .hint:first-of-type{margin-top:11px}
 
+/* 引擎折叠开关：按钮常驻标题行右侧，收起后只留一行摘要 */
+.mod__tog{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;margin-left:9px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink-3);font:500 11.5px/1 var(--sans);cursor:pointer;transition:color .16s,border-color .16s,background .16s}
+.mod__tog:hover{color:var(--brand-ink);border-color:var(--brand-line);background:var(--brand-soft)}
+.mod__tog svg{width:13px;height:13px;flex:0 0 auto;transition:transform .18s}
+.mod--engine.is-collapsed .mod__tog svg{transform:rotate(-90deg)}
+.mod--engine.is-collapsed .mod__head{margin-bottom:0;padding-bottom:0;border-bottom:0}
+.mod--engine.is-collapsed .mod__note{color:var(--ink-2)}
+
+/* 分析视角：并入配置区右侧后收紧留白，与同列其他模块对齐 */
+.mod--role .mod__head{margin-bottom:9px}
+.mod--role .segmented--tight{gap:7px}
+.mod--role .seg span{padding:8px 10px}
+.mod--role .seg b{font-size:12.4px}
+.mod--role .seg em{font-size:11px;line-height:1.45;margin-top:2px}
+.mod--role .hint{margin-top:7px;font-size:11.5px}
+
 .setgrid{display:flex;gap:0 30px;align-items:flex-start}
 .setcol{flex:1 1 0;min-width:0}
 .setcol .mod + .mod{margin-top:16px;padding-top:16px;border-top:1px solid var(--line-2)}

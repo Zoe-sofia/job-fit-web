@@ -30,6 +30,7 @@
     masked: true,
     shield: true,
     engine: 'local',
+    engineCollapsed: false,
     apiKey: '',
     keyTouched: false,
     maskSend: true,
@@ -299,6 +300,8 @@
     $$('input[name=engine]').forEach(function (r) {
       r.addEventListener('change', function () { S.engine = r.value; updateEngineUI(); });
     });
+    // 引擎折叠：收起只隐藏表单，不改变任何配置项
+    $('btnEngineTog').addEventListener('click', function () { setEngineCollapsed(!S.engineCollapsed); });
 
     // 分析视角：只改变报告口径，不参与打分
     $$('input[name=perspective]').forEach(function (r) {
@@ -429,6 +432,7 @@
     $('alertList').addEventListener('click', function (e) {
       var b = e.target.closest('button[data-target]');
       if (!b) return;
+      if (needsEngineOpen(b.getAttribute('data-target'))) setEngineCollapsed(false);
       var el = $(b.getAttribute('data-target'));
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -508,12 +512,46 @@
     $('panel-file').hidden = paste;
   }
 
+  /* ================= 分析引擎 ================= */
+  // 收起后的标题行摘要：不展开也能看出当前用哪个引擎、是否已连通
+  function engineSummary() {
+    if (S.engine !== 'api') return '本地规则引擎 · 离线可跑 · 无需密钥';
+    var el = $('apiModel');
+    var model = el && el.value ? el.value.trim() : '';
+    var st = $('apiStatus');
+    var ok = !!(st && /is-ok/.test(st.className));
+    return 'AI 模型 API' + (model ? ' · ' + model : '') + (ok ? ' · 已连通' : ' · 展开可修改配置');
+  }
+
+  function setEngineCollapsed(collapsed) {
+    var mod = $('engineMod'), body = $('engineBody'), btn = $('btnEngineTog'), txt = $('btnEngineTogTxt');
+    if (!mod || !body || !btn) return;
+    S.engineCollapsed = !!collapsed;
+    mod.classList.toggle('is-collapsed', S.engineCollapsed);
+    body.hidden = S.engineCollapsed;
+    btn.setAttribute('aria-expanded', S.engineCollapsed ? 'false' : 'true');
+    if (txt) txt.textContent = S.engineCollapsed ? '展开' : '收起';
+    syncEngineNote();
+  }
+
+  function syncEngineNote() {
+    var note = $('engineSum');
+    if (!note) return;
+    note.textContent = S.engineCollapsed ? engineSummary() : '决定结果由谁生成，可随时切换';
+  }
+
+  // 收起状态下接口相关报错会落在隐藏区域，先展开再定位
+  function needsEngineOpen(target) {
+    return !!target && ['apiBase', 'apiModel', 'apiKey'].indexOf(target) !== -1;
+  }
+
   function updateEngineUI() {
     var api = S.engine === 'api';
     $('apiBox').hidden = !api;
     $('runHint').textContent = api
       ? 'AI 模型 API · 需要密钥 · 速度取决于接口'
       : '本地引擎 · 无需密钥 · 约 1 秒完成';
+    syncEngineNote();
   }
 
   /* ================= 分析视角 ================= */
@@ -1006,6 +1044,7 @@
       if (!e.target) return;
       MSG_MAP[e.target] = e.msg;
       if (e.target === 'resumeText' && $('panel-paste').hidden) switchTab('paste');
+      if (needsEngineOpen(e.target)) setEngineCollapsed(false);
       if (e.target === 'dims') {
         var wErr = $('err-weights');
         wErr.textContent = e.msg;
@@ -2625,6 +2664,7 @@
     S.prsAuto = null;
     if ($('parsedBox')) $('parsedBox').hidden = true;
     $$('input[name=engine]').forEach(function (r) { r.checked = r.value === 'local'; });
+    syncEngineNote();
     $('apiNoKey').checked = false;
     applyNoKeyUI(false);
     switchTab('paste');
@@ -2726,10 +2766,13 @@
       var shown = String(txt).replace(/\s+/g, ' ').trim().slice(0, 24) || '（空）';
       st.textContent = '连接正常，模型已响应：' + shown;
       st.className = 'apistat is-ok';
+      // 配置已验证通过，收起表单给下面的设置让出空间；摘要行会保留「已连通」
+      setEngineCollapsed(true);
     }).catch(function (err) {
       if (err && err.reasoningOnly) {
         st.textContent = '连接正常：模型有响应，只是没有输出正文（推理模型特性），正式分析不受影响。';
         st.className = 'apistat is-ok';
+        setEngineCollapsed(true);
         return;
       }
       // 鉴权失败时把光标送回密钥框并全选：直接打字就是替换，不用先想办法把旧值删掉
